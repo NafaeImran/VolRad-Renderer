@@ -191,6 +191,7 @@ button { cursor: pointer; }
   background: var(--bg);
 }
 .select:hover { border-color: #b5b5b5; }
+.select:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* ---------- Toggle switch (styled checkbox) ---------- */
 .switch {
@@ -213,6 +214,7 @@ button { cursor: pointer; }
 }
 .switch:checked { background: var(--text); }
 .switch:checked::after { transform: translateX(16px); }
+.switch:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ---------- Opacity editor box (Step 7 widget goes inside) ---------- */
 .tf {
