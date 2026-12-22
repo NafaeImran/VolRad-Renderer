@@ -9,7 +9,7 @@ import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 
 
-import type { VolumeStudy } from '../volume/VolumeStudy';
+import {VolumeStudy, worldBounds} from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
 
 
@@ -95,10 +95,18 @@ export class VolumeRenderer {
     resetCamera() {
         const renderer = this.grw.getRenderer();
         const camera = renderer.getActiveCamera();
-        camera.setFocalPoint(0, 0, 0);
-        camera.setPosition(0, -1, 0);
-        camera.setViewUp(0, 1, 0);
-        renderer.resetCamera();
+        let cx=0,cy=0,cz=0;
+        if(this.study)
+        {
+            const [xmin, xmax, ymin, ymax, zmin, zmax] = worldBounds(this.study.pet.geometry);
+            cx = (xmin + xmax) / 2;
+            cy = (ymin + ymax) / 2;
+            cz = (zmin + zmax) / 2;
+        }
+        camera.setFocalPoint(cx, cy, cz);
+        camera.setPosition(cx, cy - 1, cz); // Anterior (front) view in LPS
+        camera.setViewUp(0, 0, 1);          // +Z (head) is up
+        renderer.resetCamera();             // Pulls camera back to fit the full volume
     }
 
 
