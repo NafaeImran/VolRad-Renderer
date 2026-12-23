@@ -6,6 +6,8 @@ import { COLOR_MAPS, CT_COLOR_MAPS } from './render/transferFunctions';
 import { createOpacityEditor, type GaussianSpec, type OpacityEditor } from './ui/opacityEditor';
 import { createCtWindowLevelControl, windowLevelRange } from './Tools/ct_window_level';
 import { createFusionBlendControl } from './Tools/fusion_blend';
+import { createMprLayoutControl } from './Tools/mpr_layout';
+import { MprViews, type MprOrientation, type MprPaneElements } from './render/MprView';
 import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_bar';
 import type { AxisView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
@@ -19,6 +21,26 @@ const ctOpacityCardEl = document.getElementById('ct-opacity-card')!;
 const ctOpacityEditorEl = document.getElementById('ct-opacity-editor')!;
 const scalarBarEl = document.getElementById('scalar-bar')!;
 const scalarBar = createScalarBarOverlay(scalarBarEl);
+
+
+// MPR Slice Views Logic (axial / coronal / sagittal, sharing the 3D colour maps)
+const mprPane = (o: MprOrientation): MprPaneElements => ({
+    pane: document.querySelector<HTMLElement>(`[data-pane="${o}"]`)!,
+    view: document.getElementById(`view-${o}`)!,
+    slider: document.getElementById(`slice-${o}`) as HTMLInputElement,
+    readout: document.getElementById(`slice-${o}-value`)!,
+});
+const mpr = new MprViews(
+    { axial: mprPane('axial'), coronal: mprPane('coronal'), sagittal: mprPane('sagittal') },
+    renderer.getCtColorTransferFunction(),
+    renderer.getColorTransferFunction()!
+);
+
+// Layout Logic: 3D only vs 2x2 MPR + 3D, any pane can be expanded
+createMprLayoutControl(
+    document.getElementById('stage-grid')!,
+    document.getElementById('layout') as HTMLSelectElement
+);
 
 
 // Color Map Logic
@@ -46,6 +68,14 @@ renderModeSelect.onchange = () => {renderer.setRenderMode(renderModeSelect.value
 // Channel Visibility Logic
 const showPetCheckbox = document.getElementById('show-pet') as HTMLInputElement;
 const showCtCheckbox = document.getElementById('show-ct') as HTMLInputElement;
+showPetCheckbox.onchange = () => {
+    renderer.setPetVisible(showPetCheckbox.checked);
+    mpr.setFusion({ petVisible: showPetCheckbox.checked });
+};
+showCtCheckbox.onchange = () => {
+    renderer.setCtVisible(showCtCheckbox.checked);
+    mpr.setFusion({ ctVisible: showCtCheckbox.checked });
+};
 showPetCheckbox.onchange = () => {renderer.setPetVisible(showPetCheckbox.checked); updateScalarBar();};
 showCtCheckbox.onchange = () => {renderer.setCtVisible(showCtCheckbox.checked); updateScalarBar();};
 
@@ -56,7 +86,10 @@ const fusionBlendValue = document.getElementById('fusion-blend-value') as HTMLSp
 const fusionBlend = createFusionBlendControl(
     fusionBlendSlider,
     fusionBlendValue,
-    (alpha) => renderer.setFusionAlpha(alpha),
+    (alpha) => {
+        renderer.setFusionAlpha(alpha);
+        mpr.setFusion({ alpha });
+    },
     renderer.getFusionAlpha()
 );
 
@@ -111,7 +144,7 @@ orientationSnapEl.addEventListener('click', (e) => {
 
 // Reset Camera Logic
 const resetCameraButton = document.getElementById('reset-camera') as HTMLButtonElement;
-resetCameraButton.onclick = () => {renderer.resetCamera(); renderer.render();};
+resetCameraButton.onclick = () => {renderer.resetCamera(); renderer.render(); mpr.resetCameras();};
 
 
 // Study display: shared by the test volume and real DICOM data
@@ -212,6 +245,9 @@ function showStudy(study: VolumeStudy): void {
     } else {
         ctOpacityCardEl.hidden = true;
     }
+
+    mpr.setStudy(study);
+    mpr.setFusion({ alpha: fusionBlend.getAlpha(), petVisible: true, ctVisible: ctAvailable });
 
     infoEl.textContent = describeStudy(study);
     updateScalarBar();
