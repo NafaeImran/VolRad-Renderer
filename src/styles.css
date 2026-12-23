@@ -181,6 +181,17 @@ button { cursor: pointer; }
 .field label { font-size: var(--fs-sm); }
 /* Label and control on one line */
 .field--inline { display: flex; align-items: center; justify-content: space-between; }
+.field__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.field__value { font-size: var(--fs-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* ---------- Range slider ---------- */
+.range {
+  width: 100%;
+  margin: 2px 0 0;
+  accent-color: var(--text);
+  cursor: pointer;
+}
+.range:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ---------- Select ---------- */
 .select {
