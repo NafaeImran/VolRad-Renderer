@@ -139,7 +139,6 @@ export function findOverlap(ct:Slice[],pet:Slice[])
     const start=Math.max(minZCT,minZPET);
     return Math.max(0,end-start);
 }
-//TODO:Allow the user to pick their own ct scan instead of picking one ourselves
 export function pickPetCt(slicesMap:Map<string,Slice[]>):{pet:Slice[];ct?:Slice[],ctSameFrame:boolean}|null
 {
     const petScans:Slice[][]=[];
@@ -422,70 +421,153 @@ function buildSeriesVolume(series:Slice[]):{sortedSlices:Slice[],geometry:Volume
     return {sortedSlices,geometry,scalars};
 
 }
-export async function load(files:Blob[]):Promise<VolumeStudy>
-{
-    const promisedSlices=files.map((file)=>parseFile(file));
-    const results=await Promise.all(promisedSlices);
-    const slices=results.filter((slice)=>slice!==null);
+export interface SeriesInfo {
+    seriesUID: string;
+    modality: 'PT' | 'CT';
+    description: string;
+    sliceCount: number;
+    frameOfRefUID: string | undefined;
+    minZ: number;
+    maxZ: number;
+    slices: Slice[];
+}
 
-    if(slices.length===0)
-    {
-        throw new Error('No CT or PET image slices found in the dropped files.')
+export interface ParsedDicomFolder {
+    petSeries: SeriesInfo[];
+    ctSeries: SeriesInfo[];
+    defaultPetUID: string;
+    defaultCtUID: string | undefined;
+    fileNames: string[];
+}
+
+function summarizeSeries(series: Slice[], modality: 'PT' | 'CT'): SeriesInfo {
+    const { minZ, maxZ } = zRange(series);
+    const desc = series[0].dataset.string('x0008103e')?.trim();
+    return {
+        seriesUID: series[0].seriesUID,
+        modality,
+        description: desc || `${modality} series`,
+        sliceCount: series.length,
+        frameOfRefUID: series[0].frameOfRefUID,
+        minZ,
+        maxZ,
+        slices: series,
+    };
+}
+
+//parse all dicom files once and return all discovered PET and CT series
+export async function parseDicomFolder(files: Blob[]): Promise<ParsedDicomFolder> {
+    const promisedSlices = files.map((file) => parseFile(file));
+    const results = await Promise.all(promisedSlices);
+    const slices = results.filter((slice) => slice !== null);
+
+    if (slices.length === 0) {
+        throw new Error('No CT or PET image slices found in the dropped files.');
     }
-    const groups=groupBySeries(slices);
-    const pickedSeries=pickPetCt(groups);
-    if(!pickedSeries)
-    {
-        throw new Error('No PET series found in the dropped files.')
+    const groups = groupBySeries(slices);
+    const pickedSeries = pickPetCt(groups);
+    if (!pickedSeries) {
+        throw new Error('No PET series found in the dropped files.');
     }
-    const{pet:petSeries,ct:ctSeries,ctSameFrame}=pickedSeries;
-    const {sortedSlices:petSortedSlices,geometry:petGeometry,scalars:petScalars}=buildSeriesVolume(petSeries);
-    const suvFactor=computeSuvFactor(petSortedSlices[0]);
-    let petUnits:ScalarUnits;
-    if(suvFactor!==null)
-    {
-        for(let i=0;i<petScalars.length;i++)
-        {
-            petScalars[i]*=suvFactor;
+
+    const petSeries: SeriesInfo[] = [];
+    const ctSeries: SeriesInfo[] = [];
+    for (const group of groups.values()) {
+        if (group[0].modality === 'PT') {
+            petSeries.push(summarizeSeries(group, 'PT'));
+        } else if (group[0].modality === 'CT') {
+            ctSeries.push(summarizeSeries(group, 'CT'));
         }
-        petUnits="SUVbw";
+    }
 
+    petSeries.sort((a, b) => b.sliceCount - a.sliceCount);
+    ctSeries.sort((a, b) => b.sliceCount - a.sliceCount);
+
+    return {
+        petSeries,
+        ctSeries,
+        defaultPetUID: pickedSeries.pet[0].seriesUID,
+        defaultCtUID: pickedSeries.ct?.[0].seriesUID,
+        fileNames: files.map((f) => (f instanceof File ? f.name : '')),
+    };
+}
+
+//build a VolumeStudy from already-parsed slices using the user's chosen PET and CT series
+export function buildStudyFromSelection(
+    folder: ParsedDicomFolder,
+    petUID: string,
+    ctUID?: string
+): VolumeStudy {
+    const petInfo = folder.petSeries.find((s) => s.seriesUID === petUID);
+    if (!petInfo) {
+        throw new Error(`Selected PET series not found: ${petUID}`);
     }
-    else
-    {
-        petUnits="Bq/ml";
+    const petSeries = petInfo.slices;
+    const ctInfo = ctUID ? folder.ctSeries.find((s) => s.seriesUID === ctUID) : undefined;
+    const ctSeries = ctInfo?.slices;
+    const ctSameFrame =
+        ctInfo !== undefined &&
+        petInfo.frameOfRefUID !== undefined &&
+        ctInfo.frameOfRefUID === petInfo.frameOfRefUID;
+
+    const { sortedSlices: petSortedSlices, geometry: petGeometry, scalars: petScalars } =
+        buildSeriesVolume(petSeries);
+    const suvFactor = computeSuvFactor(petSortedSlices[0]);
+    let petUnits: ScalarUnits;
+    if (suvFactor !== null) {
+        for (let i = 0; i < petScalars.length; i++) {
+            petScalars[i] *= suvFactor;
+        }
+        petUnits = 'SUVbw';
+    } else {
+        petUnits = 'Bq/ml';
     }
-    const petMetadata={studyUID: petSeries[0].dataset.string('x0020000d') ?? 'unknown',frameOfReferenceUID: petSeries[0].frameOfRefUID ?? 'unknown'};
-    const petChannel=createChannel({modality:"PT",geometry:petGeometry,scalars:petScalars,units:petUnits,metadata:petMetadata});
+    const petMetadata = {
+        seriesDescription: petInfo.description,
+        studyUID: petSeries[0].dataset.string('x0020000d') ?? 'unknown',
+        frameOfReferenceUID: petSeries[0].frameOfRefUID ?? 'unknown',
+    };
+    const petChannel = createChannel({
+        modality: 'PT',
+        geometry: petGeometry,
+        scalars: petScalars,
+        units: petUnits,
+        metadata: petMetadata,
+    });
 
     let ctChannel: VolumeChannel | undefined;
     try {
-        if (ctSeries) {
-            if(!ctSameFrame)
-            {
-                console.warn("different exam, alignment not guaranteed")
+        if (ctSeries && ctInfo) {
+            if (!ctSameFrame) {
+                console.warn('different exam, alignment not guaranteed');
             }
-            const {
-                sortedSlices: ctSortedSlices,
+            const { geometry: ctGeometry, scalars: ctScalars } = buildSeriesVolume(ctSeries);
+            const ctMetadata = {
+                seriesDescription: ctInfo.description,
+                sameFrameAsPet: ctSameFrame ? 'yes' : 'no',
+                studyUID: ctSeries[0].dataset.string('x0020000d') ?? 'unknown',
+                frameOfReferenceUID: ctSeries[0].frameOfRefUID ?? 'unknown',
+            };
+            ctChannel = createChannel({
+                modality: 'CT',
                 geometry: ctGeometry,
-                scalars: ctScalars
-            } = buildSeriesVolume(ctSeries);
-            const ctMetadata={sameFrameAsPet:ctSameFrame?'yes':"no",studyUID: ctSeries[0].dataset.string('x0020000d') ?? 'unknown',frameOfReferenceUID: ctSeries[0].frameOfRefUID ?? 'unknown'};
-            ctChannel = createChannel({modality: 'CT', geometry: ctGeometry, scalars: ctScalars, units: 'HU',metadata:ctMetadata});
-
+                scalars: ctScalars,
+                units: 'HU',
+                metadata: ctMetadata,
+            });
         }
-    }
-    catch(err)
-    {
+    } catch (err) {
         console.warn('CT skipped: ' + (err instanceof Error ? err.message : String(err)));
     }
 
-    const study = createStudy({
+    return createStudy({
         pet: petChannel,
         ct: ctChannel,
-        source: { format: 'dicom', files: files.map((f) => (f instanceof File ? f.name : '')) },
+        source: { format: 'dicom', files: folder.fileNames },
     });
-    return study;
+}
 
-
+export async function load(files: Blob[]): Promise<VolumeStudy> {
+    const folder = await parseDicomFolder(files);
+    return buildStudyFromSelection(folder, folder.defaultPetUID, folder.defaultCtUID);
 }

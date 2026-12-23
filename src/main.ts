@@ -1,7 +1,11 @@
 import './styles.css';
 import { VolumeRenderer } from './render/VolumeRenderer';
 import { makeTestPET } from './volume/testData';
-import { load as loadDicom } from './Loader/Loader';
+import {
+    buildStudyFromSelection,
+    parseDicomFolder,
+    type ParsedDicomFolder,
+} from './Loader/Loader';
 import { COLOR_MAPS, CT_COLOR_MAPS } from './render/transferFunctions';
 import { createOpacityEditor, type GaussianSpec, type OpacityEditor } from './ui/opacityEditor';
 import { createCtWindowLevelControl, windowLevelRange } from './Tools/ct_window_level';
@@ -9,6 +13,7 @@ import { createFusionBlendControl } from './Tools/fusion_blend';
 import { createMprLayoutControl } from './Tools/mpr_layout';
 import { MprViews, type MprOrientation, type MprPaneElements } from './render/MprView';
 import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_bar';
+import { createSeriesPickerControl } from './Tools/series_picker';
 import type { AxisView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -150,6 +155,30 @@ resetCameraButton.onclick = () => {renderer.resetCamera(); renderer.render(); mp
 // Study display: shared by the test volume and real DICOM data
 let opacityEditor: OpacityEditor | undefined;
 let ctOpacityEditor: OpacityEditor | undefined;
+let activeDicomFolder: ParsedDicomFolder | null = null;
+
+// Series Picker Logic
+const seriesCardEl = document.getElementById('series-card')!;
+const petSeriesSelect = document.getElementById('pet-series') as HTMLSelectElement;
+const ctSeriesSelect = document.getElementById('ct-series') as HTMLSelectElement;
+const seriesStatusEl = document.getElementById('series-status') as HTMLParagraphElement;
+const seriesPicker = createSeriesPickerControl(
+    seriesCardEl,
+    petSeriesSelect,
+    ctSeriesSelect,
+    seriesStatusEl,
+    (petUID, ctUID) => {
+        if (!activeDicomFolder) return;
+        try {
+            const study = buildStudyFromSelection(activeDicomFolder, petUID, ctUID);
+            showStudy(study);
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.error('Series switch failed:', err);
+            alert(`Could not load selected series:\n${msg}`);
+        }
+    }
+);
 
 function updateScalarBar(): void {
     const study = renderer.getStudy();
@@ -257,7 +286,11 @@ function showStudy(study: VolumeStudy): void {
 
 // Test data button
 const loadTestButton = document.getElementById('load-test') as HTMLButtonElement;
-loadTestButton.onclick = () => showStudy(makeTestPET());
+loadTestButton.onclick = () => {
+    activeDicomFolder = null;
+    seriesPicker.setFolder(null);
+    showStudy(makeTestPET());
+};
 
 
 // DICOM folder button -> hidden folder picker -> Loader -> renderer
@@ -278,7 +311,10 @@ dicomInput.onchange = async () => {
 
     try {
         const t0 = performance.now();
-        const study = await loadDicom(files);
+        const folder = await parseDicomFolder(files);
+        activeDicomFolder = folder;
+        seriesPicker.setFolder(folder);
+        const study = buildStudyFromSelection(folder, folder.defaultPetUID, folder.defaultCtUID);
         showStudy(study);
         console.log(`DICOM study loaded in ${(performance.now() - t0).toFixed(0)} ms`, study);
     } catch (err) {

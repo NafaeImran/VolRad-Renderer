@@ -342,6 +342,17 @@ button { cursor: pointer; }
 .select:hover { border-color: #b5b5b5; }
 .select:disabled { opacity: 0.45; cursor: not-allowed; }
 
+/* ---------- Series picker status note ---------- */
+.series-status {
+  margin: 4px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.series-status--warn {
+  color: #b45309;
+  font-weight: 500;
+}
+
 /* ---------- Toggle switch (styled checkbox) ---------- */
 .switch {
   appearance: none; -webkit-appearance: none;
