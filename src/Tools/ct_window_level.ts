@@ -4,6 +4,8 @@ export interface CtWindowLevelPreset {
     name: string;
     window: number;
     level: number;
+    //paraview-style 3D opacity curve tailored to this anatomy's HU band
+    opacity: OpacityPoint[];
 }
 
 export interface CtWindowLevelControl {
@@ -14,14 +16,96 @@ export interface CtWindowLevelControl {
     setEnabled(enabled: boolean): void;
 }
 
-//standard radiology CT window/level presets in Hounsfield Units
+//standard radiology CT window/level presets with 3D opacity profiles in HU
 export const CT_WL_PRESETS: CtWindowLevelPreset[] = [
-    { name: 'Default (Full)', window: 2000, level: 0 },
-    { name: 'Lung',           window: 1500, level: -600 },
-    { name: 'Soft Tissue',    window: 400,  level: 40 },
-    { name: 'Bone',           window: 2000, level: 500 },
-    { name: 'Brain',          window: 80,   level: 40 },
-    { name: 'Liver',          window: 150,  level: 30 },
+    {
+        name: 'Default (Full)',
+        window: 2000,
+        level: 0,
+        opacity: [
+            { x: -1000, a: 0.0 },
+            { x: -500,  a: 0.0 },
+            { x: -100,  a: 0.02 },
+            { x: 100,   a: 0.06 },
+            { x: 300,   a: 0.22 },
+            { x: 1000,  a: 0.45 },
+        ],
+    },
+    {
+        name: 'Lung',
+        window: 1500,
+        level: -600,
+        //highlight airy lung parenchyma (-850..-300 HU) while keeping chest wall faint
+        opacity: [
+            { x: -1000, a: 0.0 },
+            { x: -850,  a: 0.0 },
+            { x: -700,  a: 0.14 },
+            { x: -500,  a: 0.18 },
+            { x: -300,  a: 0.05 },
+            { x: -100,  a: 0.01 },
+            { x: 300,   a: 0.02 },
+            { x: 1000,  a: 0.04 },
+        ],
+    },
+    {
+        name: 'Soft Tissue',
+        window: 400,
+        level: 40,
+        //band over soft tissue/mediastinum, tapering down over dense bone
+        opacity: [
+            { x: -160, a: 0.0 },
+            { x: -80,  a: 0.01 },
+            { x: 0,    a: 0.08 },
+            { x: 40,   a: 0.22 },
+            { x: 120,  a: 0.22 },
+            { x: 220,  a: 0.06 },
+            { x: 400,  a: 0.02 },
+        ],
+    },
+    {
+        name: 'Bone',
+        window: 2000,
+        level: 500,
+        //keep air, fat, and soft tissue (<180 HU) transparent so only the skeleton renders
+        opacity: [
+            { x: -1000, a: 0.0 },
+            { x: 180,   a: 0.0 },
+            { x: 250,   a: 0.08 },
+            { x: 450,   a: 0.30 },
+            { x: 800,   a: 0.55 },
+            { x: 1500,  a: 0.75 },
+        ],
+    },
+    {
+        name: 'Brain',
+        window: 80,
+        level: 40,
+        //narrow band over brain tissue (0..80 HU), fading out skull bone above
+        opacity: [
+            { x: -10, a: 0.0 },
+            { x: 0,   a: 0.0 },
+            { x: 20,  a: 0.10 },
+            { x: 40,  a: 0.28 },
+            { x: 70,  a: 0.24 },
+            { x: 100, a: 0.04 },
+            { x: 150, a: 0.01 },
+        ],
+    },
+    {
+        name: 'Liver',
+        window: 150,
+        level: 30,
+        //band over liver/soft tissue (-20..100 HU), fading out ribs above
+        opacity: [
+            { x: -45, a: 0.0 },
+            { x: -15, a: 0.02 },
+            { x: 25,  a: 0.16 },
+            { x: 55,  a: 0.26 },
+            { x: 95,  a: 0.18 },
+            { x: 150, a: 0.04 },
+            { x: 220, a: 0.01 },
+        ],
+    },
 ];
 
 export const CUSTOM_PRESET_NAME = 'Custom';
@@ -35,8 +119,11 @@ export function windowLevelRange(window: number, level: number): [number, number
 //air in CT (and out-of-bounds fill in ct_fuser) is -1000 HU; keep it transparent in 3D
 const AIR_OPACITY_FLOOR_HU = -850;
 
-//build a CT opacity ramp that keeps air and values below the window transparent
+//use the preset's 3D opacity curve when matched, otherwise build a ramp for custom W/L
 export function buildCtWindowOpacity(window: number, level: number): OpacityPoint[] {
+    const preset = CT_WL_PRESETS.find((p) => p.window === window && p.level === level);
+    if (preset) return preset.opacity;
+
     const [low, high] = windowLevelRange(window, level);
     const opLow = Math.max(low, AIR_OPACITY_FLOOR_HU);
     const opHigh = Math.max(high, opLow + 1);
