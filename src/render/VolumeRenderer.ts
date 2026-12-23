@@ -32,6 +32,7 @@ import {
     type AxisView,
     type OrientationCube,
 } from '../Tools/orientation_cube';
+import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
 
 
 export class VolumeRenderer {
@@ -40,6 +41,7 @@ export class VolumeRenderer {
     private mapper: vtkVolumeMapper;
     private volume: vtkVolume;
     private orientationCube: OrientationCube;
+    private croppingBox: CroppingBoxTool;
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -86,6 +88,11 @@ export class VolumeRenderer {
             this.grw.getInteractor(),
             this.grw.getRenderer()
         );
+        this.croppingBox = createCroppingBox(
+            this.grw.getRenderer(),
+            this.mapper,
+            () => this.render()
+        );
     }
 
     setStudy(study: VolumeStudy) {
@@ -98,6 +105,7 @@ export class VolumeRenderer {
         this.mapper.setInputData(newImage);
         this.imageData?.delete();
         this.imageData = newImage;
+        this.croppingBox.setImage(newImage);
 
         const minSpacing = Math.min(...study.pet.geometry.spacing);
         this.mapper.setSampleDistance(minSpacing * 0.5);
@@ -230,6 +238,18 @@ export class VolumeRenderer {
     setOrientationCubeVisible(visible: boolean, rerender = true): void {
         this.orientationCube.setVisible(visible);
         if (rerender) this.render();
+    }
+
+    setCropEnabled(enabled: boolean): void {
+        this.croppingBox.setCropEnabled(enabled);
+    }
+
+    setCropHandlesVisible(visible: boolean): void {
+        this.croppingBox.setHandlesVisible(visible);
+    }
+
+    resetCrop(): void {
+        this.croppingBox.reset();
     }
 
 
