@@ -134,6 +134,70 @@ button { cursor: pointer; }
 /* #view must have a real size: vtk.js sizes its canvas to this element */
 #view { position: absolute; inset: 0; }
 
+/* ---------- Stage: layout bar + 3D / MPR grid ---------- */
+.stage__bar {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding-bottom: 8px;
+}
+.stage__bar-label { color: var(--text-2); }
+.select--compact { width: auto; height: 32px; }
+
+.stage__grid {
+  flex: 1;
+  display: grid;
+  gap: 8px;
+  min-height: 300px;
+}
+.stage__grid[data-layout="single"] { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.stage__grid[data-layout="quad"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+/* Each pane is a viewport: canvas fills it, controls float on top */
+.pane { min-height: 0; }
+.pane[hidden] { display: none; }
+.pane__view { position: absolute; inset: 0; }
+
+.pane__head {
+  position: absolute; top: 8px; left: 8px; right: 8px;
+  display: flex; align-items: center; justify-content: space-between;
+  pointer-events: none;   /* let drags through to the canvas */
+}
+.pane__head > * { pointer-events: auto; }
+.pane__label,
+.pane__expand {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 24px;
+  user-select: none;
+}
+.pane__expand { font-size: var(--fs-sm); }
+.pane__expand:hover { background: rgba(0, 0, 0, 0.8); }
+.pane__expand[hidden] { display: none; }
+
+.pane__foot {
+  position: absolute; left: 8px; right: 8px; bottom: 8px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 10px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+.pane__slider { flex: 1; min-width: 0; margin: 0; accent-color: #fff; }
+.pane__readout {
+  flex: none;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* ---------- Volume info: top of the left panel ---------- */
 .info { display: flex; gap: 12px; padding: 4px 0 0; }
 .info__avatar {
@@ -243,7 +307,7 @@ button { cursor: pointer; }
   .app { height: auto; min-height: 100vh; }
   .watch { grid-template-columns: minmax(0, 1fr); }
   .stage { order: -1; }
-  .viewport { flex: none; aspect-ratio: 4 / 3; }
+  .stage__grid { flex: none; aspect-ratio: 4 / 3; }
   .topbar { padding: 0 12px; }
   .topbar .btn { padding: 0 12px; }
 }
