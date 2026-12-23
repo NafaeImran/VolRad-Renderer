@@ -151,18 +151,65 @@
           </div>
         </aside>
 
-        <!-- Right: 3D view -->
+        <!-- Right: 3D view + MPR slice views -->
         <section class="stage">
-          <div class="viewport">
-            <div id="view"></div>
-            <div id="scalar-bar" class="scalar-bar" hidden></div>
-            <div id="orientation-snap" class="orientation-snap" aria-label="Snap camera view">
-              <button type="button" class="orientation-snap__btn" data-view="+X" title="+X (Left)">+X</button>
-              <button type="button" class="orientation-snap__btn" data-view="-X" title="-X (Right)">-X</button>
-              <button type="button" class="orientation-snap__btn" data-view="+Y" title="+Y (Posterior)">+Y</button>
-              <button type="button" class="orientation-snap__btn" data-view="-Y" title="-Y (Anterior)">-Y</button>
-              <button type="button" class="orientation-snap__btn" data-view="+Z" title="+Z (Superior)">+Z</button>
-              <button type="button" class="orientation-snap__btn" data-view="-Z" title="-Z (Inferior)">-Z</button>
+          <div class="stage__bar">
+            <label for="layout" class="stage__bar-label">Layout</label>
+            <select id="layout" class="select select--compact"></select>
+          </div>
+
+          <div id="stage-grid" class="stage__grid" data-layout="single">
+            <div class="viewport pane" data-pane="axial" hidden>
+              <div id="view-axial" class="pane__view"></div>
+              <div class="pane__head">
+                <span class="pane__label">Axial</span>
+                <button class="pane__expand" data-expand type="button">⤢</button>
+              </div>
+              <div class="pane__foot">
+                <input type="range" id="slice-axial" class="range pane__slider" aria-label="Axial slice" />
+                <span id="slice-axial-value" class="pane__readout"></span>
+              </div>
+            </div>
+
+            <div class="viewport pane" data-pane="coronal" hidden>
+              <div id="view-coronal" class="pane__view"></div>
+              <div class="pane__head">
+                <span class="pane__label">Coronal</span>
+                <button class="pane__expand" data-expand type="button">⤢</button>
+              </div>
+              <div class="pane__foot">
+                <input type="range" id="slice-coronal" class="range pane__slider" aria-label="Coronal slice" />
+                <span id="slice-coronal-value" class="pane__readout"></span>
+              </div>
+            </div>
+
+            <div class="viewport pane" data-pane="sagittal" hidden>
+              <div id="view-sagittal" class="pane__view"></div>
+              <div class="pane__head">
+                <span class="pane__label">Sagittal</span>
+                <button class="pane__expand" data-expand type="button">⤢</button>
+              </div>
+              <div class="pane__foot">
+                <input type="range" id="slice-sagittal" class="range pane__slider" aria-label="Sagittal slice" />
+                <span id="slice-sagittal-value" class="pane__readout"></span>
+              </div>
+            </div>
+
+            <div class="viewport pane" data-pane="3d">
+              <div id="view"></div>
+              <div class="pane__head">
+                <span class="pane__label">3D</span>
+                <button class="pane__expand" data-expand type="button" hidden>⤢</button>
+              </div>
+              <div id="scalar-bar" class="scalar-bar" hidden></div>
+              <div id="orientation-snap" class="orientation-snap" aria-label="Snap camera view">
+                <button type="button" class="orientation-snap__btn" data-view="+X" title="+X (Left)">+X</button>
+                <button type="button" class="orientation-snap__btn" data-view="-X" title="-X (Right)">-X</button>
+                <button type="button" class="orientation-snap__btn" data-view="+Y" title="+Y (Posterior)">+Y</button>
+                <button type="button" class="orientation-snap__btn" data-view="-Y" title="-Y (Anterior)">-Y</button>
+                <button type="button" class="orientation-snap__btn" data-view="+Z" title="+Z (Superior)">+Z</button>
+                <button type="button" class="orientation-snap__btn" data-view="-Z" title="-Z (Inferior)">-Z</button>
+              </div>
             </div>
           </div>
         </section>
