@@ -10,6 +10,7 @@ import { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants
 
 
 import { worldBounds, type VolumeStudy } from '../volume/VolumeStudy';
+import {VolumeStudy, worldBounds} from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
 
 
