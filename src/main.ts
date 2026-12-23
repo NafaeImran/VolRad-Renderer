@@ -162,6 +162,21 @@ const resetCameraButton = document.getElementById('reset-camera') as HTMLButtonE
 resetCameraButton.onclick = () => {renderer.resetCamera(); renderer.render(); mpr.resetCameras();};
 
 
+// 3D Cropping Box Logic
+const cropEnabledCheckbox = document.getElementById('crop-enabled') as HTMLInputElement;
+const cropHandlesCheckbox = document.getElementById('crop-handles') as HTMLInputElement;
+const cropResetButton = document.getElementById('crop-reset') as HTMLButtonElement;
+
+cropEnabledCheckbox.onchange = () => {
+    const enabled = cropEnabledCheckbox.checked;
+    cropHandlesCheckbox.disabled = !enabled;
+    cropResetButton.disabled = !enabled;
+    renderer.setCropEnabled(enabled);
+};
+cropHandlesCheckbox.onchange = () => renderer.setCropHandlesVisible(cropHandlesCheckbox.checked);
+cropResetButton.onclick = () => renderer.resetCrop();
+
+
 // Study display: shared by the test volume and real DICOM data
 let opacityEditor: OpacityEditor | undefined;
 let ctOpacityEditor: OpacityEditor | undefined;
