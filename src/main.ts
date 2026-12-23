@@ -4,12 +4,14 @@ import { makeTestPET } from './volume/testData';
 import { load as loadDicom } from './Loader/Loader';
 import { COLOR_MAPS, CT_COLOR_MAPS } from './render/transferFunctions';
 import { createOpacityEditor, type GaussianSpec, type OpacityEditor } from './ui/opacityEditor';
+import { createCtWindowLevelControl } from './Tools/ct_window_level';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
 
 const renderer = new VolumeRenderer(document.getElementById('view')!);
 const infoEl = document.getElementById('info') as HTMLParagraphElement;
 const opacityEditorEl = document.getElementById('opacity-editor')!;
+const ctWlCardEl = document.getElementById('ct-wl-card')!;
 const ctOpacityCardEl = document.getElementById('ct-opacity-card')!;
 const ctOpacityEditorEl = document.getElementById('ct-opacity-editor')!;
 
@@ -41,6 +43,27 @@ const showPetCheckbox = document.getElementById('show-pet') as HTMLInputElement;
 const showCtCheckbox = document.getElementById('show-ct') as HTMLInputElement;
 showPetCheckbox.onchange = () => renderer.setPetVisible(showPetCheckbox.checked);
 showCtCheckbox.onchange = () => renderer.setCtVisible(showCtCheckbox.checked);
+
+
+// CT Window / Level Logic
+const ctWlPresetSelect = document.getElementById('ct-wl-preset') as HTMLSelectElement;
+const ctWindowSlider = document.getElementById('ct-window') as HTMLInputElement;
+const ctLevelSlider = document.getElementById('ct-level') as HTMLInputElement;
+const ctWindowValue = document.getElementById('ct-window-value') as HTMLSpanElement;
+const ctLevelValue = document.getElementById('ct-level-value') as HTMLSpanElement;
+const ctWindowLevel = createCtWindowLevelControl(
+    ctWlPresetSelect,
+    ctWindowSlider,
+    ctLevelSlider,
+    ctWindowValue,
+    ctLevelValue,
+    (w, l) => {
+        renderer.setCtWindowLevel(w, l);
+        ctOpacityEditor?.refresh();
+    },
+    renderer.getCtWindow(),
+    renderer.getCtLevel()
+);
 
 
 // Shading Logic
@@ -80,7 +103,12 @@ function showStudy(study: VolumeStudy): void {
 
     const ctAvailable = hasCT(study);
     ctColorMapSelect.disabled = !ctAvailable;
-    if (ctAvailable) renderer.setCtColorMap(ctColorMapSelect.value);
+    ctWlCardEl.hidden = !ctAvailable;
+    ctWindowLevel.setEnabled(ctAvailable);
+    if (ctAvailable) {
+        renderer.setCtColorMap(ctColorMapSelect.value);
+        renderer.setCtWindowLevel(ctWindowLevel.getWindow(), ctWindowLevel.getLevel(), false);
+    }
     showPetCheckbox.checked = true;
     showCtCheckbox.checked = ctAvailable;
     showCtCheckbox.disabled = !ctAvailable;

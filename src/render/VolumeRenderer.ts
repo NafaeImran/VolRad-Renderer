@@ -10,7 +10,6 @@ import { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants
 
 
 import { worldBounds, type VolumeStudy } from '../volume/VolumeStudy';
-import {VolumeStudy, worldBounds} from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
 
 
@@ -25,6 +24,7 @@ import {
     applyOpacity,
 } from './transferFunctions';
 import { ctFuser } from '../Tools/ct_fuser';
+import { buildCtWindowOpacity, CT_WL_PRESETS, windowLevelRange } from '../Tools/ct_window_level';
 
 
 export class VolumeRenderer {
@@ -39,6 +39,9 @@ export class VolumeRenderer {
     private imageData?: vtkImageData;
     private study?: VolumeStudy;
     private currentCmap?: string;
+    private currentCtCmap = CT_COLOR_MAPS[0].name;
+    private ctWindow = CT_WL_PRESETS[0].window;
+    private ctLevel = CT_WL_PRESETS[0].level;
     private fused = false;
     private petVisible = true;
     private ctVisible = true;
@@ -100,8 +103,9 @@ export class VolumeRenderer {
             prop.setScalarOpacity(1, this.opacityTransferFunction);
             prop.setScalarOpacityUnitDistance(1, minSpacing);
 
-            applyColor(defaultCtColor(), this.ctColorTransferFunction);
-            applyOpacity(defaultCtOpacity(), this.ctOpacityTransferFunction);
+            const ctRange = windowLevelRange(this.ctWindow, this.ctLevel);
+            applyColor(defaultCtColor(ctRange), this.ctColorTransferFunction);
+            applyOpacity(buildCtWindowOpacity(this.ctWindow, this.ctLevel), this.ctOpacityTransferFunction);
         } else {
             // Single-component PET only on slot 0
             prop.setRGBTransferFunction(0, this.colorTransferFunction);
@@ -214,11 +218,31 @@ export class VolumeRenderer {
     }
 
     setCtColorMap(name: string, rerender = false): void {
+        this.currentCtCmap = name;
         const cmap = CT_COLOR_MAPS.find((p) => p.name === name);
         if (cmap) {
-            applyColor(cmap.build(this.study?.ct?.range || [-1000, 1000]), this.ctColorTransferFunction);
+            const range = windowLevelRange(this.ctWindow, this.ctLevel);
+            applyColor(cmap.build(range), this.ctColorTransferFunction);
         }
         if (rerender) this.render();
+    }
+
+    setCtWindowLevel(window: number, level: number, rerender = true): void {
+        this.ctWindow = Math.max(1, window);
+        this.ctLevel = level;
+        const range = windowLevelRange(this.ctWindow, this.ctLevel);
+        const cmap = CT_COLOR_MAPS.find((p) => p.name === this.currentCtCmap) ?? CT_COLOR_MAPS[0];
+        applyColor(cmap.build(range), this.ctColorTransferFunction);
+        applyOpacity(buildCtWindowOpacity(this.ctWindow, this.ctLevel), this.ctOpacityTransferFunction);
+        if (rerender) this.render();
+    }
+
+    getCtWindow(): number {
+        return this.ctWindow;
+    }
+
+    getCtLevel(): number {
+        return this.ctLevel;
     }
 
     setRenderMode(mode: 'MIP' | 'Composite', rerender = true): void {
