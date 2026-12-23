@@ -7,6 +7,7 @@ import { createOpacityEditor, type GaussianSpec, type OpacityEditor } from './ui
 import { createCtWindowLevelControl, windowLevelRange } from './Tools/ct_window_level';
 import { createFusionBlendControl } from './Tools/fusion_blend';
 import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_bar';
+import type { AxisView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
 
@@ -92,6 +93,20 @@ shadingCheckbox.onchange = () => {renderer.setShading(shadingCheckbox.checked); 
 // Color Legend Logic
 const showLegendCheckbox = document.getElementById('show-legend') as HTMLInputElement;
 showLegendCheckbox.onchange = () => scalarBar.setVisible(showLegendCheckbox.checked);
+
+
+// Orientation Cube Logic
+const showOrientationCheckbox = document.getElementById('show-orientation') as HTMLInputElement;
+const orientationSnapEl = document.getElementById('orientation-snap')!;
+showOrientationCheckbox.onchange = () => {
+    renderer.setOrientationCubeVisible(showOrientationCheckbox.checked);
+    orientationSnapEl.hidden = !showOrientationCheckbox.checked;
+};
+orientationSnapEl.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-view]');
+    if (!btn) return;
+    renderer.setAxisView(btn.dataset.view as AxisView);
+});
 
 
 // Reset Camera Logic

@@ -26,6 +26,12 @@ import {
 import { ctFuser } from '../Tools/ct_fuser';
 import { buildCtWindowOpacity, CT_WL_PRESETS, windowLevelRange } from '../Tools/ct_window_level';
 import { clampAlpha, computeFusionWeights } from '../Tools/fusion_blend';
+import {
+    AXIS_VIEWS,
+    createOrientationCube,
+    type AxisView,
+    type OrientationCube,
+} from '../Tools/orientation_cube';
 
 
 export class VolumeRenderer {
@@ -33,6 +39,7 @@ export class VolumeRenderer {
     private grw: vtkGenericRenderWindow;
     private mapper: vtkVolumeMapper;
     private volume: vtkVolume;
+    private orientationCube: OrientationCube;
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -75,7 +82,10 @@ export class VolumeRenderer {
         prop.setDiffuse(0.75);
         prop.setSpecular(0.2);
 
-
+        this.orientationCube = createOrientationCube(
+            this.grw.getInteractor(),
+            this.grw.getRenderer()
+        );
     }
 
     setStudy(study: VolumeStudy) {
@@ -191,8 +201,13 @@ export class VolumeRenderer {
     }
 
     resetCamera() {
+        this.setAxisView('-Y', false);
+    }
+
+    setAxisView(view: AxisView, rerender = true): void {
         const renderer = this.grw.getRenderer();
         const camera = renderer.getActiveCamera();
+        const { dir, viewUp } = AXIS_VIEWS[view];
 
         let cx = 0;
         let cy = 0;
@@ -205,9 +220,16 @@ export class VolumeRenderer {
         }
 
         camera.setFocalPoint(cx, cy, cz);
-        camera.setPosition(cx, cy - 1, cz);
-        camera.setViewUp(0, 0, 1);
+        camera.setPosition(cx + dir[0], cy + dir[1], cz + dir[2]);
+        camera.setViewUp(viewUp[0], viewUp[1], viewUp[2]);
         renderer.resetCamera();
+        this.orientationCube.updateOrientation();
+        if (rerender) this.render();
+    }
+
+    setOrientationCubeVisible(visible: boolean, rerender = true): void {
+        this.orientationCube.setVisible(visible);
+        if (rerender) this.render();
     }
 
 
