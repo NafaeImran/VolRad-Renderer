@@ -80,6 +80,7 @@ class SliceView {
     private hasStudy = false;
     private needsFit = true;
     private renderQueued = false;
+    private hoverCallback?: (world: Vec3 | null) => void;
 
     constructor(
         orientation: MprOrientation,
@@ -147,6 +148,15 @@ class SliceView {
             { capture: true, passive: false }
         );
         slider.addEventListener('input', () => this.setIndex(Number(slider.value)));
+
+        //report hovered world position on this 2D slice plane
+        container.addEventListener('pointermove', (e) => {
+            if (!this.hasStudy || !this.hoverCallback || e.buttons !== 0) return;
+            this.hoverCallback(this.clientToWorld(e.clientX, e.clientY));
+        });
+        container.addEventListener('pointerleave', () => {
+            this.hoverCallback?.(null);
+        });
 
         new ResizeObserver(() => {
             if (!this.isShown()) return;
@@ -276,6 +286,39 @@ class SliceView {
         });
     }
 
+    setHoverCallback(cb: (world: Vec3 | null) => void): void {
+        this.hoverCallback = cb;
+    }
+
+    //convert mouse client coordinates to exact world mm on the current parallel-projected slice
+    private clientToWorld(clientX: number, clientY: number): Vec3 | null {
+        const rect = this.container.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+
+        const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+        const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+
+        const camera = this.base.getActiveCamera();
+        const fp = camera.getFocalPoint() as Vec3;
+        const halfH = camera.getParallelScale();
+        const halfW = halfH * (rect.width / rect.height);
+
+        const { axis, dop, up } = this.cfg;
+        const right: Vec3 = [
+            dop[1] * up[2] - dop[2] * up[1],
+            dop[2] * up[0] - dop[0] * up[2],
+            dop[0] * up[1] - dop[1] * up[0],
+        ];
+
+        const world: Vec3 = [
+            fp[0] + right[0] * (nx * halfW) + up[0] * (ny * halfH),
+            fp[1] + right[1] * (nx * halfW) + up[1] * (ny * halfH),
+            fp[2] + right[2] * (nx * halfW) + up[2] * (ny * halfH),
+        ];
+        world[axis] = this.bounds[2 * axis] + this.index * this.step;
+        return world;
+    }
+
     private isShown(): boolean {
         const { width, height } = this.container.getBoundingClientRect();
         return width > 0 && height > 0;
@@ -357,6 +400,10 @@ export class MprViews {
 
     render(): void {
         for (const v of this.views) v.requestRender();
+    }
+
+    onHover(cb: (world: Vec3 | null) => void): void {
+        for (const v of this.views) v.setHoverCallback(cb);
     }
 
     /**

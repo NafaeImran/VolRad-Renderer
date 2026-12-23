@@ -14,6 +14,7 @@ import { createMprLayoutControl } from './Tools/mpr_layout';
 import { MprViews, type MprOrientation, type MprPaneElements } from './render/MprView';
 import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_bar';
 import { createSeriesPickerControl } from './Tools/series_picker';
+import { createHoverProbeControl } from './Tools/hover_probe';
 import type { AxisView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -145,6 +146,15 @@ orientationSnapEl.addEventListener('click', (e) => {
     if (!btn) return;
     renderer.setAxisView(btn.dataset.view as AxisView);
 });
+
+
+// Hover Probe Logic (2D MPR slices + 3D volume ray pick)
+const showProbeCheckbox = document.getElementById('show-probe') as HTMLInputElement;
+const probeReadoutEl = document.getElementById('probe-readout')!;
+const hoverProbe = createHoverProbeControl(probeReadoutEl);
+showProbeCheckbox.onchange = () => hoverProbe.setEnabled(showProbeCheckbox.checked);
+mpr.onHover((world) => hoverProbe.update(renderer.getStudy(), world, '2d'));
+renderer.onHover((world) => hoverProbe.update(renderer.getStudy(), world, '3d'));
 
 
 // Reset Camera Logic
@@ -294,6 +304,7 @@ function showStudy(study: VolumeStudy): void {
     mpr.setFusion({ alpha: fusionBlend.getAlpha(), petVisible: true, ctVisible: ctAvailable });
 
     infoEl.textContent = describeStudy(study);
+    hoverProbe.clear();
     updateScalarBar();
     renderer.render();
 }

@@ -9,7 +9,7 @@ import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 
 
-import { worldBounds, type VolumeStudy } from '../volume/VolumeStudy';
+import { worldBounds, type Vec3, type VolumeStudy } from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
 
 
@@ -32,12 +32,14 @@ import {
     type AxisView,
     type OrientationCube,
 } from '../Tools/orientation_cube';
+import { pickVolumeRay } from '../Tools/hover_probe';
 import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
 
 
 export class VolumeRenderer {
 
     private grw: vtkGenericRenderWindow;
+    private container: HTMLElement;
     private mapper: vtkVolumeMapper;
     private volume: vtkVolume;
     private orientationCube: OrientationCube;
@@ -56,8 +58,10 @@ export class VolumeRenderer {
     private petVisible = true;
     private ctVisible = true;
     private fusionAlpha = 0.5;
+    private hoverCallback?: (world: Vec3 | null) => void;
 
     constructor(container: HTMLElement) { 
+        this.container = container;
         this.grw = vtkGenericRenderWindow.newInstance({
             background: [1.0, 1.0, 1.0],
         });
@@ -93,6 +97,15 @@ export class VolumeRenderer {
             this.mapper,
             () => this.render()
         );
+
+        //ray-probe the 3D volume on mouse hover (skip while dragging camera)
+        container.addEventListener('pointermove', (e) => {
+            if (!this.study || !this.hoverCallback || e.buttons !== 0) return;
+            this.hoverCallback(this.pickWorldAtClient(e.clientX, e.clientY));
+        });
+        container.addEventListener('pointerleave', () => {
+            this.hoverCallback?.(null);
+        });
     }
 
     setStudy(study: VolumeStudy) {
@@ -250,6 +263,28 @@ export class VolumeRenderer {
 
     resetCrop(): void {
         this.croppingBox.reset();
+    }
+
+    onHover(cb: (world: Vec3 | null) => void): void {
+        this.hoverCallback = cb;
+    }
+
+    private pickWorldAtClient(clientX: number, clientY: number): Vec3 | null {
+        if (!this.study) return null;
+        const rect = this.container.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+
+        const apiRW = this.grw.getApiSpecificRenderWindow();
+        if (!('displayToWorld' in apiRW)) return null;
+
+        const [fbW, fbH] = apiRW.getSize();
+        const x = ((clientX - rect.left) / rect.width) * fbW;
+        const y = (1 - (clientY - rect.top) / rect.height) * fbH;
+        const renderer = this.grw.getRenderer();
+
+        const near = apiRW.displayToWorld(x, y, 0, renderer) as Vec3;
+        const far = apiRW.displayToWorld(x, y, 1, renderer) as Vec3;
+        return pickVolumeRay(this.study, near, far, this.petVisible, this.fused && this.ctVisible);
     }
 
 

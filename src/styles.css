@@ -353,6 +353,18 @@ button { cursor: pointer; }
   font-weight: 500;
 }
 
+/* ---------- Hover probe HUD readout ---------- */
+.probe-readout {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.probe-readout[hidden] { display: none; }
+
 /* ---------- Toggle switch (styled checkbox) ---------- */
 .switch {
   appearance: none; -webkit-appearance: none;
