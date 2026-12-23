@@ -196,6 +196,76 @@ button { cursor: pointer; }
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+/* ---------- On-canvas scalar bar legend ---------- */
+.scalar-bar {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 2;
+  display: flex;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  user-select: none;
+}
+.scalar-bar[hidden] { display: none; }
+.scalar-bar__item { display: flex; flex-direction: column; gap: 6px; }
+.scalar-bar__title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+.scalar-bar__body { display: flex; align-items: stretch; gap: 6px; }
+.scalar-bar__canvas {
+  display: block;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+}
+.scalar-bar__ticks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Orientation snap buttons (paired with 3D cube) ---------- */
+.orientation-snap {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(6px);
+}
+.orientation-snap[hidden] { display: none; }
+.orientation-snap__btn {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  transition: background-color 0.1s var(--ease), border-color 0.1s var(--ease);
+}
+.orientation-snap__btn:hover {
+  background: var(--surface-2);
+  border-color: var(--border);
 }
 
 /* ---------- Volume info: top of the left panel ---------- */

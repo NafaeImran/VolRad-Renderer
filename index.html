@@ -72,6 +72,16 @@
               <input type="checkbox" id="shade" class="switch" />
             </div>
 
+            <div class="field field--inline">
+              <label for="show-legend">Color legend</label>
+              <input type="checkbox" id="show-legend" class="switch" checked />
+            </div>
+
+            <div class="field field--inline">
+              <label for="show-orientation">Orientation cube</label>
+              <input type="checkbox" id="show-orientation" class="switch" checked />
+            </div>
+
             <div class="field">
               <button id="reset-camera" class="btn btn--tonal">Reset camera</button>
             </div>
@@ -172,6 +182,16 @@
                 <span class="pane__label">3D</span>
                 <button class="pane__expand" data-expand type="button" hidden>⤢</button>
               </div>
+          <div class="viewport">
+            <div id="view"></div>
+            <div id="scalar-bar" class="scalar-bar" hidden></div>
+            <div id="orientation-snap" class="orientation-snap" aria-label="Snap camera view">
+              <button type="button" class="orientation-snap__btn" data-view="+X" title="+X (Left)">+X</button>
+              <button type="button" class="orientation-snap__btn" data-view="-X" title="-X (Right)">-X</button>
+              <button type="button" class="orientation-snap__btn" data-view="+Y" title="+Y (Posterior)">+Y</button>
+              <button type="button" class="orientation-snap__btn" data-view="-Y" title="-Y (Anterior)">-Y</button>
+              <button type="button" class="orientation-snap__btn" data-view="+Z" title="+Z (Superior)">+Z</button>
+              <button type="button" class="orientation-snap__btn" data-view="-Z" title="-Z (Inferior)">-Z</button>
             </div>
           </div>
         </section>

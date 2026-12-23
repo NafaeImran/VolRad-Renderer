@@ -4,10 +4,12 @@ import { makeTestPET } from './volume/testData';
 import { load as loadDicom } from './Loader/Loader';
 import { COLOR_MAPS, CT_COLOR_MAPS } from './render/transferFunctions';
 import { createOpacityEditor, type GaussianSpec, type OpacityEditor } from './ui/opacityEditor';
-import { createCtWindowLevelControl } from './Tools/ct_window_level';
+import { createCtWindowLevelControl, windowLevelRange } from './Tools/ct_window_level';
 import { createFusionBlendControl } from './Tools/fusion_blend';
 import { createMprLayoutControl } from './Tools/mpr_layout';
 import { MprViews, type MprOrientation, type MprPaneElements } from './render/MprView';
+import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_bar';
+import type { AxisView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
 
@@ -17,6 +19,8 @@ const opacityEditorEl = document.getElementById('opacity-editor')!;
 const ctWlCardEl = document.getElementById('ct-wl-card')!;
 const ctOpacityCardEl = document.getElementById('ct-opacity-card')!;
 const ctOpacityEditorEl = document.getElementById('ct-opacity-editor')!;
+const scalarBarEl = document.getElementById('scalar-bar')!;
+const scalarBar = createScalarBarOverlay(scalarBarEl);
 
 
 // MPR Slice Views Logic (axial / coronal / sagittal, sharing the 3D colour maps)
@@ -44,13 +48,13 @@ const colorMapSelect = document.getElementById('colormap') as HTMLSelectElement;
 for (const c of COLOR_MAPS)
     colorMapSelect.add(new Option(c.name, c.name));
 colorMapSelect.value = COLOR_MAPS[0].name;
-colorMapSelect.onchange = () => {renderer.setColorMap(colorMapSelect.value); opacityEditor?.refresh(); renderer.render();};
+colorMapSelect.onchange = () => {renderer.setColorMap(colorMapSelect.value); opacityEditor?.refresh(); updateScalarBar(); renderer.render();};
 
 const ctColorMapSelect = document.getElementById('ct-colormap') as HTMLSelectElement;
 for (const c of CT_COLOR_MAPS)
     ctColorMapSelect.add(new Option(c.name, c.name));
 ctColorMapSelect.value = CT_COLOR_MAPS[0].name;
-ctColorMapSelect.onchange = () => {renderer.setCtColorMap(ctColorMapSelect.value); ctOpacityEditor?.refresh(); renderer.render();};
+ctColorMapSelect.onchange = () => {renderer.setCtColorMap(ctColorMapSelect.value); ctOpacityEditor?.refresh(); updateScalarBar(); renderer.render();};
 
 
 // Renderer Logic
@@ -72,6 +76,8 @@ showCtCheckbox.onchange = () => {
     renderer.setCtVisible(showCtCheckbox.checked);
     mpr.setFusion({ ctVisible: showCtCheckbox.checked });
 };
+showPetCheckbox.onchange = () => {renderer.setPetVisible(showPetCheckbox.checked); updateScalarBar();};
+showCtCheckbox.onchange = () => {renderer.setCtVisible(showCtCheckbox.checked); updateScalarBar();};
 
 
 // Fusion Blend Ratio Logic
@@ -103,6 +109,7 @@ const ctWindowLevel = createCtWindowLevelControl(
     (w, l) => {
         renderer.setCtWindowLevel(w, l);
         ctOpacityEditor?.refresh();
+        updateScalarBar();
     },
     renderer.getCtWindow(),
     renderer.getCtLevel()
@@ -116,6 +123,25 @@ renderer.setShading(shadingCheckbox.checked, false);
 shadingCheckbox.onchange = () => {renderer.setShading(shadingCheckbox.checked); renderer.render();};
 
 
+// Color Legend Logic
+const showLegendCheckbox = document.getElementById('show-legend') as HTMLInputElement;
+showLegendCheckbox.onchange = () => scalarBar.setVisible(showLegendCheckbox.checked);
+
+
+// Orientation Cube Logic
+const showOrientationCheckbox = document.getElementById('show-orientation') as HTMLInputElement;
+const orientationSnapEl = document.getElementById('orientation-snap')!;
+showOrientationCheckbox.onchange = () => {
+    renderer.setOrientationCubeVisible(showOrientationCheckbox.checked);
+    orientationSnapEl.hidden = !showOrientationCheckbox.checked;
+};
+orientationSnapEl.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-view]');
+    if (!btn) return;
+    renderer.setAxisView(btn.dataset.view as AxisView);
+});
+
+
 // Reset Camera Logic
 const resetCameraButton = document.getElementById('reset-camera') as HTMLButtonElement;
 resetCameraButton.onclick = () => {renderer.resetCamera(); renderer.render(); mpr.resetCameras();};
@@ -124,6 +150,37 @@ resetCameraButton.onclick = () => {renderer.resetCamera(); renderer.render(); mp
 // Study display: shared by the test volume and real DICOM data
 let opacityEditor: OpacityEditor | undefined;
 let ctOpacityEditor: OpacityEditor | undefined;
+
+function updateScalarBar(): void {
+    const study = renderer.getStudy();
+    const petCtf = renderer.getColorTransferFunction();
+    if (!study || !petCtf) {
+        scalarBar.update([]);
+        return;
+    }
+
+    const channels: ScalarBarChannel[] = [
+        {
+            title: 'PET',
+            units: study.pet.units,
+            range: study.pet.range,
+            ctf: petCtf,
+            visible: showPetCheckbox.checked,
+        },
+    ];
+
+    if (hasCT(study)) {
+        channels.push({
+            title: 'CT',
+            units: study.ct.units,
+            range: windowLevelRange(renderer.getCtWindow(), renderer.getCtLevel()),
+            ctf: renderer.getCtColorTransferFunction(),
+            visible: showCtCheckbox.checked,
+        });
+    }
+
+    scalarBar.update(channels);
+}
 
 function describeStudy(study: VolumeStudy): string {
     const pet = study.pet;
@@ -193,6 +250,7 @@ function showStudy(study: VolumeStudy): void {
     mpr.setFusion({ alpha: fusionBlend.getAlpha(), petVisible: true, ctVisible: ctAvailable });
 
     infoEl.textContent = describeStudy(study);
+    updateScalarBar();
     renderer.render();
 }
 
