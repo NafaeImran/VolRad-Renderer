@@ -25,6 +25,7 @@ import {
 } from './transferFunctions';
 import { ctFuser } from '../Tools/ct_fuser';
 import { buildCtWindowOpacity, CT_WL_PRESETS, windowLevelRange } from '../Tools/ct_window_level';
+import { clampAlpha, computeFusionWeights } from '../Tools/fusion_blend';
 
 
 export class VolumeRenderer {
@@ -45,6 +46,7 @@ export class VolumeRenderer {
     private fused = false;
     private petVisible = true;
     private ctVisible = true;
+    private fusionAlpha = 0.5;
 
     constructor(container: HTMLElement) { 
         this.grw = vtkGenericRenderWindow.newInstance({
@@ -129,11 +131,26 @@ export class VolumeRenderer {
     private updateComponentWeights(): void {
         const prop = this.volume.getProperty();
         if (this.fused) {
-            prop.setComponentWeight(0, this.ctVisible ? 1 : 0);
-            prop.setComponentWeight(1, this.petVisible ? 1 : 0);
+            const { ctWeight, petWeight } = computeFusionWeights(
+                this.fusionAlpha,
+                this.ctVisible,
+                this.petVisible
+            );
+            prop.setComponentWeight(0, ctWeight);
+            prop.setComponentWeight(1, petWeight);
         } else {
             prop.setComponentWeight(0, this.petVisible ? 1 : 0);
         }
+    }
+
+    setFusionAlpha(alpha: number, rerender = true): void {
+        this.fusionAlpha = clampAlpha(alpha);
+        this.updateComponentWeights();
+        if (rerender) this.render();
+    }
+
+    getFusionAlpha(): number {
+        return this.fusionAlpha;
     }
 
     setPetVisible(visible: boolean, rerender = true): void {

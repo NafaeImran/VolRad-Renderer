@@ -5,6 +5,7 @@ import { load as loadDicom } from './Loader/Loader';
 import { COLOR_MAPS, CT_COLOR_MAPS } from './render/transferFunctions';
 import { createOpacityEditor, type GaussianSpec, type OpacityEditor } from './ui/opacityEditor';
 import { createCtWindowLevelControl } from './Tools/ct_window_level';
+import { createFusionBlendControl } from './Tools/fusion_blend';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
 
@@ -43,6 +44,17 @@ const showPetCheckbox = document.getElementById('show-pet') as HTMLInputElement;
 const showCtCheckbox = document.getElementById('show-ct') as HTMLInputElement;
 showPetCheckbox.onchange = () => renderer.setPetVisible(showPetCheckbox.checked);
 showCtCheckbox.onchange = () => renderer.setCtVisible(showCtCheckbox.checked);
+
+
+// Fusion Blend Ratio Logic
+const fusionBlendSlider = document.getElementById('fusion-blend') as HTMLInputElement;
+const fusionBlendValue = document.getElementById('fusion-blend-value') as HTMLSpanElement;
+const fusionBlend = createFusionBlendControl(
+    fusionBlendSlider,
+    fusionBlendValue,
+    (alpha) => renderer.setFusionAlpha(alpha),
+    renderer.getFusionAlpha()
+);
 
 
 // CT Window / Level Logic
@@ -112,8 +124,10 @@ function showStudy(study: VolumeStudy): void {
     showPetCheckbox.checked = true;
     showCtCheckbox.checked = ctAvailable;
     showCtCheckbox.disabled = !ctAvailable;
+    fusionBlend.setEnabled(ctAvailable);
     renderer.setPetVisible(true, false);
     renderer.setCtVisible(ctAvailable, false);
+    renderer.setFusionAlpha(fusionBlend.getAlpha(), false);
 
     opacityEditor?.dispose();
     opacityEditor = createOpacityEditor(
