@@ -101,6 +101,11 @@
               <input type="checkbox" id="show-orientation" class="switch" checked />
             </div>
 
+            <div class="field field--inline">
+              <label for="show-probe">Hover probe</label>
+              <input type="checkbox" id="show-probe" class="switch" checked />
+            </div>
+
             <div class="field">
               <button id="reset-camera" class="btn btn--tonal">Reset camera</button>
             </div>
@@ -156,6 +161,7 @@
           <div class="stage__bar">
             <label for="layout" class="stage__bar-label">Layout</label>
             <select id="layout" class="select select--compact"></select>
+            <span id="probe-readout" class="probe-readout">Hover over a slice or volume to inspect</span>
           </div>
 
           <div id="stage-grid" class="stage__grid" data-layout="single">

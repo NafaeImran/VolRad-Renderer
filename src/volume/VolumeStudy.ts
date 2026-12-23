@@ -170,3 +170,27 @@ export function worldBounds(g: VolumeGeometry): number[] {
   }
   return b;
 }
+
+/** Sample a channel's nearest voxel at a world-space coordinate (mm), or null if outside bounds. */
+export function sampleChannelAtWorld(
+  channel: VolumeChannel,
+  world: Vec3
+): { ijk: Vec3; value: number } | null {
+  const g = channel.geometry;
+  const d = g.direction;
+  const dx = world[0] - g.origin[0];
+  const dy = world[1] - g.origin[1];
+  const dz = world[2] - g.origin[2];
+
+  const i = Math.round((d[0] * dx + d[1] * dy + d[2] * dz) / g.spacing[0]);
+  const j = Math.round((d[3] * dx + d[4] * dy + d[5] * dz) / g.spacing[1]);
+  const k = Math.round((d[6] * dx + d[7] * dy + d[8] * dz) / g.spacing[2]);
+
+  const [nx, ny, nz] = g.dimensions;
+  if (i < 0 || i >= nx || j < 0 || j >= ny || k < 0 || k >= nz) return null;
+
+  return {
+    ijk: [i, j, k],
+    value: channel.scalars[k * nx * ny + j * nx + i],
+  };
+}
