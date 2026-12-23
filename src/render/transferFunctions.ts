@@ -75,47 +75,47 @@ export const defaultOpacity = (range: [number, number]) =>  [
                 {x: at(range, 1.0), a: 0.9},
             ];
 
-export const defaultCtColor = (): ColorPoint[] => [
-    { x: -1000, r: 0.0, g: 0.0, b: 0.0 },   // air
-    { x: -400,  r: 0.2, g: 0.2, b: 0.2 },   // lung
-    { x: 0,     r: 0.55, g: 0.55, b: 0.55 }, // soft tissue / water
-    { x: 300,   r: 0.85, g: 0.85, b: 0.85 }, // bone
-    { x: 1000,  r: 1.0, g: 1.0, b: 1.0 },   // dense bone
+export const defaultCtColor = (range: [number, number] = [-1000, 1000]): ColorPoint[] => [
+    { x: at(range, 0.0),  r: 0.0,  g: 0.0,  b: 0.0 },
+    { x: at(range, 0.3),  r: 0.2,  g: 0.2,  b: 0.2 },
+    { x: at(range, 0.5),  r: 0.55, g: 0.55, b: 0.55 },
+    { x: at(range, 0.65), r: 0.85, g: 0.85, b: 0.85 },
+    { x: at(range, 1.0),  r: 1.0,  g: 1.0,  b: 1.0 },
 ];
 
 export const CT_COLOR_MAPS: ColorMap[] = [
     {
         name: 'Grayscale',
-        build: () => defaultCtColor(),
+        build: (range) => defaultCtColor(range),
     },
     {
         name: 'Cool Blue',
-        build: () => [
-            { x: -1000, r: 0.0,  g: 0.0,  b: 0.0 },
-            { x: -400,  r: 0.08, g: 0.16, b: 0.30 },
-            { x: 0,     r: 0.25, g: 0.48, b: 0.72 },
-            { x: 300,   r: 0.65, g: 0.82, b: 0.95 },
-            { x: 1000,  r: 0.95, g: 0.98, b: 1.0 },
+        build: (range) => [
+            { x: at(range, 0.0),  r: 0.0,  g: 0.0,  b: 0.0 },
+            { x: at(range, 0.3),  r: 0.08, g: 0.16, b: 0.30 },
+            { x: at(range, 0.5),  r: 0.25, g: 0.48, b: 0.72 },
+            { x: at(range, 0.65), r: 0.65, g: 0.82, b: 0.95 },
+            { x: at(range, 1.0),  r: 0.95, g: 0.98, b: 1.0 },
         ],
     },
     {
         name: 'Bone',
-        build: () => [
-            { x: -1000, r: 0.0,  g: 0.0,  b: 0.0 },
-            { x: -300,  r: 0.35, g: 0.18, b: 0.15 },
-            { x: 50,    r: 0.72, g: 0.45, b: 0.36 },
-            { x: 300,   r: 0.92, g: 0.86, b: 0.72 },
-            { x: 1000,  r: 1.0,  g: 1.0,  b: 0.96 },
+        build: (range) => [
+            { x: at(range, 0.0),  r: 0.0,  g: 0.0,  b: 0.0 },
+            { x: at(range, 0.35), r: 0.35, g: 0.18, b: 0.15 },
+            { x: at(range, 0.52), r: 0.72, g: 0.45, b: 0.36 },
+            { x: at(range, 0.65), r: 0.92, g: 0.86, b: 0.72 },
+            { x: at(range, 1.0),  r: 1.0,  g: 1.0,  b: 0.96 },
         ],
     },
     {
         name: 'Inverted Grayscale',
-        build: () => [
-            { x: -1000, r: 1.0,  g: 1.0,  b: 1.0 },
-            { x: -400,  r: 0.8,  g: 0.8,  b: 0.8 },
-            { x: 0,     r: 0.45, g: 0.45, b: 0.45 },
-            { x: 300,   r: 0.15, g: 0.15, b: 0.15 },
-            { x: 1000,  r: 0.0,  g: 0.0,  b: 0.0 },
+        build: (range) => [
+            { x: at(range, 0.0),  r: 1.0,  g: 1.0,  b: 1.0 },
+            { x: at(range, 0.3),  r: 0.8,  g: 0.8,  b: 0.8 },
+            { x: at(range, 0.5),  r: 0.45, g: 0.45, b: 0.45 },
+            { x: at(range, 0.65), r: 0.15, g: 0.15, b: 0.15 },
+            { x: at(range, 1.0),  r: 0.0,  g: 0.0,  b: 0.0 },
         ],
     },
 ];

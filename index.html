@@ -85,6 +85,34 @@
             <div id="opacity-editor" class="tf"></div>
           </div>
 
+          <div id="ct-wl-card" class="card" hidden>
+            <div class="card__head">
+              <h2 class="card__title">CT Window / Level</h2>
+              <p class="card__sub">HU presets</p>
+            </div>
+
+            <div class="field">
+              <label for="ct-wl-preset">Preset</label>
+              <select id="ct-wl-preset" class="select" disabled></select>
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="ct-window">Window (W)</label>
+                <span id="ct-window-value" class="field__value">2000 HU</span>
+              </div>
+              <input type="range" id="ct-window" class="range" min="1" max="4000" step="10" value="2000" disabled />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="ct-level">Level (L)</label>
+                <span id="ct-level-value" class="field__value">0 HU</span>
+              </div>
+              <input type="range" id="ct-level" class="range" min="-1000" max="1000" step="10" value="0" disabled />
+            </div>
+          </div>
+
           <div id="ct-opacity-card" class="card" hidden>
             <div class="card__head">
               <h2 class="card__title">CT Opacity</h2>
