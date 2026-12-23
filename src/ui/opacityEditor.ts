@@ -8,7 +8,16 @@ export interface OpacityEditor {
     dispose(): void;
 }
 
-export function createOpacityEditor(container: HTMLElement, channel: VolumeChannel, ctf: vtkColorTransferFunction, otf: vtkPiecewiseFunction, onChange: () => void): OpacityEditor {
+export type GaussianSpec = [position: number, height: number, width: number, xBias: number, yBias: number];
+
+export function createOpacityEditor(
+    container: HTMLElement,
+    channel: VolumeChannel,
+    ctf: vtkColorTransferFunction,
+    otf: vtkPiecewiseFunction,
+    onChange: () => void,
+    initialGaussian: GaussianSpec = [0.6, 0.8, 0.3, 0.0, 0.0],
+): OpacityEditor {
     const widget = vtkPiecewiseGaussianWidget.newInstance({numberOfBins: 256, size: [326, 150]});
 
     widget.updateStyle({
@@ -24,7 +33,7 @@ export function createOpacityEditor(container: HTMLElement, channel: VolumeChann
     widget.setDataArray(channel.scalars);
     widget.setColorTransferFunction(ctf);
 
-    widget.addGaussian(0.6, 0.8, 0.3, 0.0, 0.0);
+    widget.addGaussian(...initialGaussian);
     widget.setContainer(container);
     widget.bindMouseListeners();
 

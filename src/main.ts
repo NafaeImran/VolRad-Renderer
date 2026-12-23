@@ -2,14 +2,16 @@ import './styles.css';
 import { VolumeRenderer } from './render/VolumeRenderer';
 import { makeTestPET } from './volume/testData';
 import { load as loadDicom } from './Loader/Loader';
-import { COLOR_MAPS } from './render/transferFunctions';
-import { createOpacityEditor, type OpacityEditor } from './ui/opacityEditor';
-import type { VolumeStudy } from './volume/VolumeStudy';
+import { COLOR_MAPS, CT_COLOR_MAPS } from './render/transferFunctions';
+import { createOpacityEditor, type GaussianSpec, type OpacityEditor } from './ui/opacityEditor';
+import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
 
 const renderer = new VolumeRenderer(document.getElementById('view')!);
 const infoEl = document.getElementById('info') as HTMLParagraphElement;
 const opacityEditorEl = document.getElementById('opacity-editor')!;
+const ctOpacityCardEl = document.getElementById('ct-opacity-card')!;
+const ctOpacityEditorEl = document.getElementById('ct-opacity-editor')!;
 
 
 // Color Map Logic
@@ -19,6 +21,12 @@ for (const c of COLOR_MAPS)
 colorMapSelect.value = COLOR_MAPS[0].name;
 colorMapSelect.onchange = () => {renderer.setColorMap(colorMapSelect.value); opacityEditor?.refresh(); renderer.render();};
 
+const ctColorMapSelect = document.getElementById('ct-colormap') as HTMLSelectElement;
+for (const c of CT_COLOR_MAPS)
+    ctColorMapSelect.add(new Option(c.name, c.name));
+ctColorMapSelect.value = CT_COLOR_MAPS[0].name;
+ctColorMapSelect.onchange = () => {renderer.setCtColorMap(ctColorMapSelect.value); ctOpacityEditor?.refresh(); renderer.render();};
+
 
 // Renderer Logic
 const renderModeSelect = document.getElementById('mode') as HTMLSelectElement;
@@ -26,6 +34,13 @@ for (const m of ['MIP', 'Composite'])
     renderModeSelect.add(new Option(m, m));
 renderModeSelect.value = 'Composite';
 renderModeSelect.onchange = () => {renderer.setRenderMode(renderModeSelect.value as 'MIP' | 'Composite'); renderer.render();};
+
+
+// Channel Visibility Logic
+const showPetCheckbox = document.getElementById('show-pet') as HTMLInputElement;
+const showCtCheckbox = document.getElementById('show-ct') as HTMLInputElement;
+showPetCheckbox.onchange = () => renderer.setPetVisible(showPetCheckbox.checked);
+showCtCheckbox.onchange = () => renderer.setCtVisible(showCtCheckbox.checked);
 
 
 // Shading Logic
@@ -42,6 +57,7 @@ resetCameraButton.onclick = () => {renderer.resetCamera(); renderer.render();};
 
 // Study display: shared by the test volume and real DICOM data
 let opacityEditor: OpacityEditor | undefined;
+let ctOpacityEditor: OpacityEditor | undefined;
 
 function describeStudy(study: VolumeStudy): string {
     const pet = study.pet;
@@ -50,7 +66,7 @@ function describeStudy(study: VolumeStudy): string {
         `PET ${pet.geometry.dimensions.join(' × ')} · ${pet.geometry.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`,
         `${lo.toFixed(2)} → ${hi.toFixed(2)} ${pet.units}`,
     ];
-    if (study.ct) lines.push(`CT ${study.ct.geometry.dimensions.join(' × ')} (not rendered)`);
+    if (study.ct) lines.push(`CT ${study.ct.geometry.dimensions.join(' × ')} (${study.ct.units})`);
     if (study.source.format === 'dicom') lines.push(`${study.source.files.length} files`);
     else lines.push(`Source: ${study.source.format}`);
     return lines.join(' · ');
@@ -62,6 +78,15 @@ function showStudy(study: VolumeStudy): void {
     // setStudy resets to the default colour map; keep the user's choice.
     renderer.setColorMap(colorMapSelect.value);
 
+    const ctAvailable = hasCT(study);
+    ctColorMapSelect.disabled = !ctAvailable;
+    if (ctAvailable) renderer.setCtColorMap(ctColorMapSelect.value);
+    showPetCheckbox.checked = true;
+    showCtCheckbox.checked = ctAvailable;
+    showCtCheckbox.disabled = !ctAvailable;
+    renderer.setPetVisible(true, false);
+    renderer.setCtVisible(ctAvailable, false);
+
     opacityEditor?.dispose();
     opacityEditor = createOpacityEditor(
         opacityEditorEl,
@@ -70,6 +95,26 @@ function showStudy(study: VolumeStudy): void {
         renderer.getOpacityTransferFunction()!,
         () => renderer.render()
     );
+
+    ctOpacityEditor?.dispose();
+    ctOpacityEditor = undefined;
+    if (hasCT(study)) {
+        ctOpacityCardEl.hidden = false;
+        const [ctLo, ctHi] = study.ct.range;
+        const span = ctHi - ctLo || 1;
+        const center = Math.min(0.85, Math.max(0.15, (300 - ctLo) / span));
+        const ctGaussian: GaussianSpec = [center, 0.35, 0.15, 0.0, 0.0];
+        ctOpacityEditor = createOpacityEditor(
+            ctOpacityEditorEl,
+            study.ct,
+            renderer.getCtColorTransferFunction(),
+            renderer.getCtOpacityTransferFunction(),
+            () => renderer.render(),
+            ctGaussian
+        );
+    } else {
+        ctOpacityCardEl.hidden = true;
+    }
 
     infoEl.textContent = describeStudy(study);
     renderer.render();

@@ -9,6 +9,7 @@ export function toImageData(channel: VolumeChannel): vtkImageData {
     image.setSpacing(g.spacing);
     image.setOrigin(g.origin);
     image.setDirection(new Float32Array(g.direction));
+
     const scalars = vtkDataArray.newInstance({
         name: 'scalers',
         numberOfComponents: 1,

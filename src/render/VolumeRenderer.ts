@@ -9,12 +9,22 @@ import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 
 
+import { worldBounds, type VolumeStudy } from '../volume/VolumeStudy';
 import {VolumeStudy, worldBounds} from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
 
 
 
-import { COLOR_MAPS, defaultOpacity, applyColor, applyOpacity } from './transferFunctions';
+import {
+    COLOR_MAPS,
+    CT_COLOR_MAPS,
+    defaultOpacity,
+    defaultCtColor,
+    defaultCtOpacity,
+    applyColor,
+    applyOpacity,
+} from './transferFunctions';
+import { ctFuser } from '../Tools/ct_fuser';
 
 
 export class VolumeRenderer {
@@ -22,11 +32,16 @@ export class VolumeRenderer {
     private grw: vtkGenericRenderWindow;
     private mapper: vtkVolumeMapper;
     private volume: vtkVolume;
-    private colorTransferFunction?: vtkColorTransferFunction;
-    private opacityTransferFunction?: vtkPiecewiseFunction;
+    private colorTransferFunction: vtkColorTransferFunction;
+    private opacityTransferFunction: vtkPiecewiseFunction;
+    private ctColorTransferFunction: vtkColorTransferFunction;
+    private ctOpacityTransferFunction: vtkPiecewiseFunction;
     private imageData?: vtkImageData;
     private study?: VolumeStudy;
     private currentCmap?: string;
+    private fused = false;
+    private petVisible = true;
+    private ctVisible = true;
 
     constructor(container: HTMLElement) { 
         this.grw = vtkGenericRenderWindow.newInstance({
@@ -43,8 +58,11 @@ export class VolumeRenderer {
         this.volume.setMapper(this.mapper);
         this.colorTransferFunction = vtkColorTransferFunction.newInstance();
         this.opacityTransferFunction = vtkPiecewiseFunction.newInstance();
+        this.ctColorTransferFunction = vtkColorTransferFunction.newInstance();
+        this.ctOpacityTransferFunction = vtkPiecewiseFunction.newInstance();
         this.currentCmap = COLOR_MAPS[0].name;
         const prop = this.volume.getProperty();
+        prop.setIndependentComponents(true);
         prop.setRGBTransferFunction(0, this.colorTransferFunction);
         prop.setScalarOpacity(0, this.opacityTransferFunction);
         prop.setInterpolationTypeToLinear();
@@ -58,14 +76,38 @@ export class VolumeRenderer {
     setStudy(study: VolumeStudy) {
         this.study = study;
 
-        const newImage = toImageData(study.pet);
+        const fusedImage = study.ct ? ctFuser(study) : undefined;
+        this.fused = fusedImage !== undefined;
+        const newImage = fusedImage ?? toImageData(study.pet);
+
         this.mapper.setInputData(newImage);
         this.imageData?.delete();
         this.imageData = newImage;
 
         const minSpacing = Math.min(...study.pet.geometry.spacing);
         this.mapper.setSampleDistance(minSpacing * 0.5);
-        this.volume.getProperty().setScalarOpacityUnitDistance(0, minSpacing);
+
+        const prop = this.volume.getProperty();
+        prop.setIndependentComponents(true);
+
+        if (this.fused) {
+            // Component 0: CT (HU), Component 1: PET (SUVbw / Bq/ml)
+            prop.setRGBTransferFunction(0, this.ctColorTransferFunction);
+            prop.setScalarOpacity(0, this.ctOpacityTransferFunction);
+            prop.setScalarOpacityUnitDistance(0, minSpacing);
+
+            prop.setRGBTransferFunction(1, this.colorTransferFunction);
+            prop.setScalarOpacity(1, this.opacityTransferFunction);
+            prop.setScalarOpacityUnitDistance(1, minSpacing);
+
+            applyColor(defaultCtColor(), this.ctColorTransferFunction);
+            applyOpacity(defaultCtOpacity(), this.ctOpacityTransferFunction);
+        } else {
+            // Single-component PET only on slot 0
+            prop.setRGBTransferFunction(0, this.colorTransferFunction);
+            prop.setScalarOpacity(0, this.opacityTransferFunction);
+            prop.setScalarOpacityUnitDistance(0, minSpacing);
+        }
 
         const renderer = this.grw?.getRenderer();
         renderer?.removeAllVolumes();
@@ -73,11 +115,38 @@ export class VolumeRenderer {
 
 
         const [low, high] = study.pet.range;
-        applyColor(COLOR_MAPS[0].build([low, high]), this.colorTransferFunction!);
-        applyOpacity(defaultOpacity([low, high]), this.opacityTransferFunction!);
+        applyColor(COLOR_MAPS[0].build([low, high]), this.colorTransferFunction);
+        applyOpacity(defaultOpacity([low, high]), this.opacityTransferFunction);
+        this.updateComponentWeights();
         this.resetCamera();
     }
 
+
+    private updateComponentWeights(): void {
+        const prop = this.volume.getProperty();
+        if (this.fused) {
+            prop.setComponentWeight(0, this.ctVisible ? 1 : 0);
+            prop.setComponentWeight(1, this.petVisible ? 1 : 0);
+        } else {
+            prop.setComponentWeight(0, this.petVisible ? 1 : 0);
+        }
+    }
+
+    setPetVisible(visible: boolean, rerender = true): void {
+        this.petVisible = visible;
+        this.updateComponentWeights();
+        if (rerender) this.render();
+    }
+
+    setCtVisible(visible: boolean, rerender = true): void {
+        this.ctVisible = visible;
+        this.updateComponentWeights();
+        if (rerender) this.render();
+    }
+
+    isFused(): boolean {
+        return this.fused;
+    }
 
     getColorTransferFunction(): vtkColorTransferFunction | undefined {
         return this.colorTransferFunction;
@@ -85,6 +154,14 @@ export class VolumeRenderer {
 
     getOpacityTransferFunction(): vtkPiecewiseFunction | undefined {
         return this.opacityTransferFunction;
+    }
+
+    getCtColorTransferFunction(): vtkColorTransferFunction {
+        return this.ctColorTransferFunction;
+    }
+
+    getCtOpacityTransferFunction(): vtkPiecewiseFunction {
+        return this.ctOpacityTransferFunction;
     }
 
     
@@ -95,18 +172,21 @@ export class VolumeRenderer {
     resetCamera() {
         const renderer = this.grw.getRenderer();
         const camera = renderer.getActiveCamera();
-        let cx=0,cy=0,cz=0;
-        if(this.study)
-        {
+
+        let cx = 0;
+        let cy = 0;
+        let cz = 0;
+        if (this.study) {
             const [xmin, xmax, ymin, ymax, zmin, zmax] = worldBounds(this.study.pet.geometry);
             cx = (xmin + xmax) / 2;
             cy = (ymin + ymax) / 2;
             cz = (zmin + zmax) / 2;
         }
+
         camera.setFocalPoint(cx, cy, cz);
-        camera.setPosition(cx, cy - 1, cz); // Anterior (front) view in LPS
-        camera.setViewUp(0, 0, 1);          // +Z (head) is up
-        renderer.resetCamera();             // Pulls camera back to fit the full volume
+        camera.setPosition(cx, cy - 1, cz);
+        camera.setViewUp(0, 0, 1);
+        renderer.resetCamera();
     }
 
 
@@ -131,6 +211,14 @@ export class VolumeRenderer {
         if (cmap) {
             applyColor(cmap.build(this.study?.pet.range || [0, 1]), this.colorTransferFunction!);
         }
+    }
+
+    setCtColorMap(name: string, rerender = false): void {
+        const cmap = CT_COLOR_MAPS.find((p) => p.name === name);
+        if (cmap) {
+            applyColor(cmap.build(this.study?.ct?.range || [-1000, 1000]), this.ctColorTransferFunction);
+        }
+        if (rerender) this.render();
     }
 
     setRenderMode(mode: 'MIP' | 'Composite', rerender = true): void {
