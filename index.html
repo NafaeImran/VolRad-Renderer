@@ -72,6 +72,11 @@
               <input type="checkbox" id="shade" class="switch" />
             </div>
 
+            <div class="field field--inline">
+              <label for="show-legend">Color legend</label>
+              <input type="checkbox" id="show-legend" class="switch" checked />
+            </div>
+
             <div class="field">
               <button id="reset-camera" class="btn btn--tonal">Reset camera</button>
             </div>
@@ -126,6 +131,7 @@
         <section class="stage">
           <div class="viewport">
             <div id="view"></div>
+            <div id="scalar-bar" class="scalar-bar" hidden></div>
           </div>
         </section>
       </main>
