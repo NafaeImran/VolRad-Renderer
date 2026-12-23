@@ -196,6 +196,8 @@ button { cursor: pointer; }
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
 /* ---------- On-canvas scalar bar legend ---------- */
 .scalar-bar {
   position: absolute;
@@ -213,6 +215,8 @@ button { cursor: pointer; }
   user-select: none;
 }
 .scalar-bar[hidden] { display: none; }
+/* Inside a pane, sit below the label / expand-button row */
+.pane .scalar-bar { top: 40px; }
 .scalar-bar__item { display: flex; flex-direction: column; gap: 6px; }
 .scalar-bar__title {
   font-size: 11px;

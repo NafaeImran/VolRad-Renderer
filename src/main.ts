@@ -71,13 +71,13 @@ const showCtCheckbox = document.getElementById('show-ct') as HTMLInputElement;
 showPetCheckbox.onchange = () => {
     renderer.setPetVisible(showPetCheckbox.checked);
     mpr.setFusion({ petVisible: showPetCheckbox.checked });
+    updateScalarBar();
 };
 showCtCheckbox.onchange = () => {
     renderer.setCtVisible(showCtCheckbox.checked);
     mpr.setFusion({ ctVisible: showCtCheckbox.checked });
+    updateScalarBar();
 };
-showPetCheckbox.onchange = () => {renderer.setPetVisible(showPetCheckbox.checked); updateScalarBar();};
-showCtCheckbox.onchange = () => {renderer.setCtVisible(showCtCheckbox.checked); updateScalarBar();};
 
 
 // Fusion Blend Ratio Logic
