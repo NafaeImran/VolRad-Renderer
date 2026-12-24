@@ -176,6 +176,36 @@ mpr.onHover((world) => hoverProbe.update(renderer.getStudy(), world, '2d'));
 renderer.onHover((world) => hoverProbe.update(renderer.getStudy(), world, '3d'));
 
 
+// Clipping Plane Logic
+const clipEnabledCheckbox = document.getElementById('clip-enabled') as HTMLInputElement;
+const clipHandlesCheckbox = document.getElementById('clip-handles') as HTMLInputElement;
+const clipFlipCheckbox = document.getElementById('clip-flip') as HTMLInputElement;
+const clipSnapX = document.getElementById('clip-snap-x') as HTMLButtonElement;
+const clipSnapY = document.getElementById('clip-snap-y') as HTMLButtonElement;
+const clipSnapZ = document.getElementById('clip-snap-z') as HTMLButtonElement;
+const clipResetButton = document.getElementById('clip-reset') as HTMLButtonElement;
+
+clipEnabledCheckbox.onchange = () => {
+    const enabled = clipEnabledCheckbox.checked;
+    clipHandlesCheckbox.disabled = !enabled;
+    clipFlipCheckbox.disabled = !enabled;
+    clipSnapX.disabled = !enabled;
+    clipSnapY.disabled = !enabled;
+    clipSnapZ.disabled = !enabled;
+    clipResetButton.disabled = !enabled;
+    renderer.setClipPlaneEnabled(enabled);
+};
+clipHandlesCheckbox.onchange = () => renderer.setClipPlaneHandlesVisible(clipHandlesCheckbox.checked);
+clipFlipCheckbox.onchange = () => renderer.setClipPlaneFlipped(clipFlipCheckbox.checked);
+clipSnapX.onclick = () => renderer.snapClipPlane('X');
+clipSnapY.onclick = () => renderer.snapClipPlane('Y');
+clipSnapZ.onclick = () => renderer.snapClipPlane('Z');
+clipResetButton.onclick = () => {
+    clipFlipCheckbox.checked = false;
+    renderer.resetClipPlane();
+};
+
+
 // Crosshair Navigation Logic
 const showCrosshairsCheckbox = document.getElementById('show-crosshairs') as HTMLInputElement;
 showCrosshairsCheckbox.onchange = () => mpr.setCrosshairsEnabled(showCrosshairsCheckbox.checked);
