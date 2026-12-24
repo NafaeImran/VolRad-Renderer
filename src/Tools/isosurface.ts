@@ -117,9 +117,9 @@ function prepareChannel(channel: VolumeChannel): Downsampled {
 
     const image = vtkImageData.newInstance();
     image.setDimensions(dims);
-    image.setSpacing(spacing.map((s) => s * factor));
+    image.setSpacing(spacing.map((s) => s * factor) as Vec3);
     // A block's average sits at its centre, half a block in from the block's first voxel.
-    image.setOrigin(spacing.map((s) => ((factor - 1) / 2) * s));
+    image.setOrigin(spacing.map((s) => ((factor - 1) / 2) * s) as Vec3);
     image.getPointData().setScalars(
         vtkDataArray.newInstance({ name: 'scalars', numberOfComponents: 1, values: scalars })
     );

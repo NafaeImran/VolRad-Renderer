@@ -205,6 +205,25 @@
 
           <div class="card">
             <div class="card__head">
+              <h2 class="card__title">Angle</h2>
+              <p class="card__sub">3-point, 2D &amp; 3D</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="angle-active">Angle mode</label>
+              <input type="checkbox" id="angle-active" class="switch" />
+            </div>
+
+            <p id="angle-hint" class="ruler-hint"></p>
+            <div id="angle-list" class="ruler-list"></div>
+
+            <div class="field">
+              <button id="angle-clear" class="btn btn--tonal" type="button" disabled>Clear angles</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
               <h2 class="card__title">3D VOI Stats</h2>
               <p class="card__sub">SUV &amp; HU</p>
             </div>
@@ -259,6 +278,27 @@
 
             <p id="iso-status" class="ruler-hint" aria-live="polite"></p>
             <div id="iso-list" class="ruler-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Plot Over Line</h2>
+              <p class="card__sub">PET / CT profile</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="profile-active">Profile mode</label>
+              <input type="checkbox" id="profile-active" class="switch" />
+            </div>
+
+            <p id="profile-hint" class="ruler-hint"></p>
+            <div id="profile-chart" class="profile-chart"></div>
+            <p id="profile-readout" class="profile-readout"></p>
+            <p id="profile-summary" class="profile-readout"></p>
+
+            <div class="field">
+              <button id="profile-clear" class="btn btn--tonal" type="button" disabled>Clear line</button>
+            </div>
           </div>
 
           <div class="card">

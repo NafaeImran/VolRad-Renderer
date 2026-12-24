@@ -506,6 +506,53 @@ button { cursor: pointer; }
 .switch.switch--sm::after { width: 12px; height: 12px; }
 .switch.switch--sm:checked::after { transform: translateX(12px); }
 
+/* ---------- Angle tool ---------- */
+.angle-line {
+  stroke: #7bd88f;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.angle-item--draft .angle-line { stroke-dasharray: 5 4; }
+.angle-arc {
+  fill: none;
+  stroke: #7bd88f;
+  stroke-width: 2;
+  paint-order: stroke;
+}
+.angle-handle { fill: #ffffff; stroke: #2f9e4f; stroke-width: 2; }
+
+/* ---------- Plot Over Line ---------- */
+.profile-chart {
+  height: 190px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.profile-chart__canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+.profile-readout {
+  margin: 0 0 2px;
+  min-height: 1.3em;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.profile-line {
+  stroke: #00a6d6;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.profile-item--draft .profile-line { stroke-dasharray: 5 4; }
+.profile-handle { fill: #ffffff; stroke: #00a6d6; stroke-width: 2; }
+.profile-marker { fill: #00a6d6; stroke: #ffffff; stroke-width: 1.5; }
+.profile-label {
+  font: 600 11px var(--font);
+  fill: #00a6d6;
+  paint-order: stroke;
+  stroke: rgba(0, 0, 0, 0.75);
+  stroke-width: 3px;
+}
+
 /* ---------- SUV threshold stats readout ---------- */
 .threshold-stats {
   margin: 4px 0 0;
