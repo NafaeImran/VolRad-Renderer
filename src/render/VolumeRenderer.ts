@@ -45,6 +45,12 @@ import {
     type QualityState,
 } from '../Tools/lighting_quality';
 import {
+    DEFAULT_TURNTABLE,
+    rotateAboutZ,
+    rotateDirAboutZ,
+    type TurntableState,
+} from '../Tools/cine_turntable';
+import {
     applyGradientOpacity,
     DEFAULT_GRADIENT_OPACITY,
     type GradientOpacityState,
@@ -165,6 +171,10 @@ export class VolumeRenderer {
     private lighting: LightingState = { ...DEFAULT_LIGHTING };
     private quality: QualityState = { ...DEFAULT_QUALITY };
     private minSpacing?: number;
+    private turntable: TurntableState = { ...DEFAULT_TURNTABLE };
+    private turntableFrame = 0;
+    private turntableLastTime = 0;
+    private turntableListeners: Array<(state: TurntableState, reason: 'user' | 'interaction') => void> = [];
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -235,6 +245,13 @@ export class VolumeRenderer {
         container.addEventListener('pointerleave', () => {
             this.hoverCallback?.(null);
         });
+
+        // Grabbing the 3D view (drag, click or wheel) pauses the cine turntable.
+        const pauseOnInteraction = () => {
+            if (this.turntable.playing) this.updateTurntable({ playing: false }, 'interaction');
+        };
+        container.addEventListener('pointerdown', pauseOnInteraction, { capture: true });
+        container.addEventListener('wheel', pauseOnInteraction, { capture: true, passive: true });
     }
 
     setStudy(study: VolumeStudy) {
@@ -552,6 +569,60 @@ export class VolumeRenderer {
             else this.rollAnimation = undefined;
         };
         requestAnimationFrame(step);
+    }
+
+    /** Cine turntable: play/pause, speed (deg/s) and direction of the orbit about the head–foot axis. */
+    setTurntable(state: Partial<TurntableState>): void {
+        this.updateTurntable(state, 'user');
+    }
+
+    getTurntable(): TurntableState {
+        return { ...this.turntable };
+    }
+
+    onTurntableChange(cb: (state: TurntableState, reason: 'user' | 'interaction') => void): void {
+        this.turntableListeners.push(cb);
+    }
+
+    private updateTurntable(state: Partial<TurntableState>, reason: 'user' | 'interaction'): void {
+        const wasPlaying = this.turntable.playing;
+        Object.assign(this.turntable, state);
+        if (this.turntable.playing && !wasPlaying) {
+            this.rollAnimation = undefined;
+            this.turntableLastTime = performance.now();
+            this.turntableFrame = requestAnimationFrame(this.turntableStep);
+        } else if (!this.turntable.playing && wasPlaying) {
+            cancelAnimationFrame(this.turntableFrame);
+        }
+        for (const cb of this.turntableListeners) cb(this.getTurntable(), reason);
+    }
+
+    private turntableStep = (now: number): void => {
+        if (!this.turntable.playing) return;
+        // Clamp the step so a backgrounded tab doesn't jump when it comes back.
+        const dt = Math.min(0.1, (now - this.turntableLastTime) / 1000);
+        this.turntableLastTime = now;
+        this.orbitAboutZ(this.turntable.direction * this.turntable.speed * dt);
+        this.turntableFrame = requestAnimationFrame(this.turntableStep);
+    };
+
+    /**
+     * Orbit the camera about the world head–foot (+Z) axis through the volume centre. Unlike
+     * camera.azimuth (which turns about the view-up), this stays a true turntable after a roll
+     * or from the S/I views.
+     */
+    private orbitAboutZ(deg: number): void {
+        if (!this.study || deg === 0) return;
+        const renderer = this.grw.getRenderer();
+        const camera = renderer.getActiveCamera();
+        const [xmin, xmax, ymin, ymax, zmin, zmax] = worldBounds(this.study.pet.geometry);
+        const centre: Vec3 = [(xmin + xmax) / 2, (ymin + ymax) / 2, (zmin + zmax) / 2];
+        camera.setPosition(...rotateAboutZ(camera.getPosition() as Vec3, centre, deg));
+        camera.setFocalPoint(...rotateAboutZ(camera.getFocalPoint() as Vec3, centre, deg));
+        camera.setViewUp(...rotateDirAboutZ(camera.getViewUp() as Vec3, deg));
+        renderer.resetCameraClippingRange();
+        this.orientationCube.updateOrientation();
+        this.render();
     }
 
     setOrientationCubeVisible(visible: boolean, rerender = true): void {

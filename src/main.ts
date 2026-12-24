@@ -20,12 +20,13 @@ import { createSuvRangeControl } from './Tools/suv_range';
 import { createSuvThresholdControl } from './Tools/suv_threshold';
 import { createVoiTool } from './Tools/voi_stats';
 import { createGradientOpacityControl } from './Tools/gradient_opacity';
-import { createColorMapEditorControl } from './Tools/colormap_editor';
+import { createColorMapEditorControl, type ColorMapEditorState } from './Tools/colormap_editor';
 import { createIsosurfacePanel } from './Tools/isosurface';
 import { createPlotOverLineTool } from './Tools/plot_over_line';
 import { createAngleTool } from './Tools/angle_measure';
 import { createLightingQualityControl } from './Tools/lighting_quality';
 import { createThickSlabControl } from './Tools/thick_slab';
+import { createTurntableControl } from './Tools/cine_turntable';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -146,6 +147,7 @@ renderModeSelect.onchange = () => {
     shadingCheckbox.disabled = projection;
     shadingCheckbox.title = projection ? `Shading does not apply in ${mode} mode` : '';
     airThresholdField.hidden = !AIR_SKIPPING_MODES.has(mode);
+    exitPetMipCine(true); // picking another mode leaves the cine preset (no-op when it's off)
     syncLightingActive();
     renderer.render();
 };
@@ -264,6 +266,95 @@ createThickSlabControl(
         mode: byId('slab-mode'),
     },
     (slab) => mpr.setSlab(slab)
+);
+
+// Cine turntable: auto-rotate the 3D view about the patient's long axis.
+// The PET MIP cine preset is a temporary look: it saves the settings it changes, and turning it off
+// puts them back. It drives the existing controls so every panel stays in sync.
+const CINE_COLOR_MAP = 'Inverted Grayscale';
+const cinePresetBtn = byId<HTMLButtonElement>('cine-preset');
+let beforeCine: {
+    colorMap: string;
+    colorEditor: ColorMapEditorState;
+    mode: string;
+    ortho: boolean;
+    showPet: boolean;
+    showCt: boolean;
+} | undefined;
+
+function setAndNotify(el: HTMLSelectElement | HTMLInputElement, value: string | boolean): void {
+    if (typeof value === 'boolean') {
+        const box = el as HTMLInputElement;
+        if (box.checked === value) return;
+        box.checked = value;
+    } else {
+        if (el.value === value) return;
+        el.value = value;
+    }
+    el.dispatchEvent(new Event('change'));
+}
+
+function syncCinePresetButton(): void {
+    cinePresetBtn.textContent = beforeCine ? 'Exit MIP cine' : 'PET MIP cine';
+    cinePresetBtn.setAttribute('aria-pressed', String(!!beforeCine));
+}
+
+function enterPetMipCine(): void {
+    const saved = {
+        colorMap: colorMapSelect.value,
+        colorEditor: colorMapEditor.getState(),
+        mode: renderModeSelect.value,
+        ortho: orthoCheckbox.checked,
+        showPet: showPetCheckbox.checked,
+        showCt: showCtCheckbox.checked,
+    };
+    const stops = COLOR_MAPS.find((c) => c.name === CINE_COLOR_MAP)!.stops;
+    colorMapSelect.value = CINE_COLOR_MAP;
+    colorMapEditor.setState({ presetName: CINE_COLOR_MAP, stops, invert: false, logScale: false });
+    setAndNotify(renderModeSelect, 'MIP');
+    setAndNotify(orthoCheckbox, true);
+    setAndNotify(showPetCheckbox, true);
+    if (!showCtCheckbox.disabled) setAndNotify(showCtCheckbox, false);
+    // The default curve fades out the highest uptake, which would hide the hottest lesions in a MIP.
+    // An active SUV threshold has its own curve that keeps them, so leave that one alone.
+    if (!suvThreshold.isEnabled()) opacityEditor?.setFlat(true);
+    beforeCine = saved;
+    syncCinePresetButton();
+    renderer.setCameraView('A');
+    renderer.setTurntable({ playing: true });
+}
+
+/** Undo the preset. `keepMode` is for when the user left it by picking another render mode. */
+function exitPetMipCine(keepMode = false): void {
+    if (!beforeCine) return;
+    const saved = beforeCine;
+    beforeCine = undefined;
+    syncCinePresetButton();
+    // A colour map picked while the preset was on is a deliberate choice, so it stays.
+    if (colorMapSelect.value === CINE_COLOR_MAP) {
+        colorMapSelect.value = saved.colorMap;
+        colorMapEditor.setState(saved.colorEditor);
+    }
+    opacityEditor?.setFlat(false);
+    renderer.setPetThreshold(suvThreshold.getCutoff(), false);
+    if (!keepMode) setAndNotify(renderModeSelect, saved.mode);
+    if (!keepMode || RENDER_MODES[renderModeSelect.value as RenderMode].shaded) setAndNotify(orthoCheckbox, saved.ortho);
+    setAndNotify(showPetCheckbox, saved.showPet);
+    if (!showCtCheckbox.disabled) setAndNotify(showCtCheckbox, saved.showCt);
+    if (!keepMode) renderer.setTurntable({ playing: false });
+    renderer.render();
+}
+createTurntableControl(
+    {
+        playButton: byId('cine-play'),
+        speed: byId('cine-speed'),
+        speedValue: byId('cine-speed-value'),
+        direction: byId('cine-direction'),
+        presetButton: cinePresetBtn,
+        hintEl: byId('cine-hint'),
+    },
+    renderer,
+    () => (beforeCine ? exitPetMipCine() : enterPetMipCine())
 );
 
 
@@ -581,6 +672,7 @@ function describeStudy(study: VolumeStudy): string {
 }
 
 function showStudy(study: VolumeStudy): void {
+    exitPetMipCine();
     renderer.setStudy(study);
     lightingQuality.refresh();
     syncAirThresholdInput();

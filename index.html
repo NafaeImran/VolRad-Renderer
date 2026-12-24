@@ -130,6 +130,33 @@
 
           <div class="card">
             <div class="card__head">
+              <h2 class="card__title">Cine Turntable</h2>
+              <p class="card__sub">360° rotation</p>
+            </div>
+
+            <p id="cine-hint" class="ruler-hint"></p>
+
+            <div class="field btn-row">
+              <button id="cine-play" class="btn btn--tonal" type="button" aria-pressed="false">▶ Play</button>
+              <button id="cine-preset" class="btn btn--tonal" type="button" title="Inverted greyscale PET, MIP, orthographic, front view, CT hidden, then play. Click again to restore your settings.">PET MIP cine</button>
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="cine-speed">Rotation speed</label>
+                <span id="cine-speed-value" class="field__value"></span>
+              </div>
+              <input type="range" id="cine-speed" class="range" />
+            </div>
+
+            <div class="field">
+              <label for="cine-direction">Direction</label>
+              <select id="cine-direction" class="select"></select>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
               <h2 class="card__title">Lighting &amp; Quality</h2>
               <p class="card__sub">ray casting</p>
             </div>
