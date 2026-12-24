@@ -130,40 +130,34 @@ export const defaultCtColor = (range: [number, number] = [-1000, 1000]): ColorPo
 ];
 
 export const CT_COLOR_MAPS: ColorMap[] = [
-    {
-        name: 'Grayscale',
-        build: (range) => defaultCtColor(range),
-    },
-    {
-        name: 'Cool Blue',
-        build: (range) => [
-            { x: at(range, 0.0),  r: 0.0,  g: 0.0,  b: 0.0 },
-            { x: at(range, 0.3),  r: 0.08, g: 0.16, b: 0.30 },
-            { x: at(range, 0.5),  r: 0.25, g: 0.48, b: 0.72 },
-            { x: at(range, 0.65), r: 0.65, g: 0.82, b: 0.95 },
-            { x: at(range, 1.0),  r: 0.95, g: 0.98, b: 1.0 },
-        ],
-    },
-    {
-        name: 'Bone',
-        build: (range) => [
-            { x: at(range, 0.0),  r: 0.0,  g: 0.0,  b: 0.0 },
-            { x: at(range, 0.35), r: 0.35, g: 0.18, b: 0.15 },
-            { x: at(range, 0.52), r: 0.72, g: 0.45, b: 0.36 },
-            { x: at(range, 0.65), r: 0.92, g: 0.86, b: 0.72 },
-            { x: at(range, 1.0),  r: 1.0,  g: 1.0,  b: 0.96 },
-        ],
-    },
-    {
-        name: 'Inverted Grayscale',
-        build: (range) => [
-            { x: at(range, 0.0),  r: 1.0,  g: 1.0,  b: 1.0 },
-            { x: at(range, 0.3),  r: 0.8,  g: 0.8,  b: 0.8 },
-            { x: at(range, 0.5),  r: 0.45, g: 0.45, b: 0.45 },
-            { x: at(range, 0.65), r: 0.15, g: 0.15, b: 0.15 },
-            { x: at(range, 1.0),  r: 0.0,  g: 0.0,  b: 0.0 },
-        ],
-    },
+    makeColorMap('Grayscale', [
+        { t: 0.0,  r: 0.0,  g: 0.0,  b: 0.0 },
+        { t: 0.3,  r: 0.2,  g: 0.2,  b: 0.2 },
+        { t: 0.5,  r: 0.55, g: 0.55, b: 0.55 },
+        { t: 0.65, r: 0.85, g: 0.85, b: 0.85 },
+        { t: 1.0,  r: 1.0,  g: 1.0,  b: 1.0 },
+    ]),
+    makeColorMap('Cool Blue', [
+        { t: 0.0,  r: 0.0,  g: 0.0,  b: 0.0 },
+        { t: 0.3,  r: 0.08, g: 0.16, b: 0.30 },
+        { t: 0.5,  r: 0.25, g: 0.48, b: 0.72 },
+        { t: 0.65, r: 0.65, g: 0.82, b: 0.95 },
+        { t: 1.0,  r: 0.95, g: 0.98, b: 1.0 },
+    ]),
+    makeColorMap('Bone', [
+        { t: 0.0,  r: 0.0,  g: 0.0,  b: 0.0 },
+        { t: 0.35, r: 0.35, g: 0.18, b: 0.15 },
+        { t: 0.52, r: 0.72, g: 0.45, b: 0.36 },
+        { t: 0.65, r: 0.92, g: 0.86, b: 0.72 },
+        { t: 1.0,  r: 1.0,  g: 1.0,  b: 0.96 },
+    ]),
+    makeColorMap('Inverted Grayscale', [
+        { t: 0.0,  r: 1.0,  g: 1.0,  b: 1.0 },
+        { t: 0.3,  r: 0.8,  g: 0.8,  b: 0.8 },
+        { t: 0.5,  r: 0.45, g: 0.45, b: 0.45 },
+        { t: 0.65, r: 0.15, g: 0.15, b: 0.15 },
+        { t: 1.0,  r: 0.0,  g: 0.0,  b: 0.0 },
+    ]),
 ];
 
 export const defaultCtOpacity = (): OpacityPoint[] => [
