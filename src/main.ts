@@ -23,6 +23,7 @@ import { createGradientOpacityControl } from './Tools/gradient_opacity';
 import { createColorMapEditorControl } from './Tools/colormap_editor';
 import { createIsosurfacePanel } from './Tools/isosurface';
 import { createPlotOverLineTool } from './Tools/plot_over_line';
+import { createAngleTool } from './Tools/angle_measure';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -388,10 +389,20 @@ const plotOverLine = createPlotOverLineTool(
     }
 );
 
-// Ruler, VOI and Profile modes all take left-clicks, so only one can be on at a time.
+// Angle: 3-point protractor on the slices or the 3D view
+const angleActiveCheckbox = document.getElementById('angle-active') as HTMLInputElement;
+const angleTool = createAngleTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    document.getElementById('angle-list') as HTMLElement,
+    document.getElementById('angle-clear') as HTMLButtonElement,
+    document.getElementById('angle-hint') as HTMLElement
+);
+
+// Ruler, Angle, VOI and Profile modes all take left-clicks, so only one can be on at a time.
 // The others are switched off before the chosen one turns on (they share the crosshair cursor).
 const clickModes = [
     { checkbox: rulerActiveCheckbox, tool: distanceRuler },
+    { checkbox: angleActiveCheckbox, tool: angleTool },
     { checkbox: voiActiveCheckbox, tool: voiTool },
     { checkbox: profileActiveCheckbox, tool: plotOverLine },
 ];
@@ -581,6 +592,7 @@ function showStudy(study: VolumeStudy): void {
     infoEl.textContent = describeStudy(study);
     hoverProbe.clear();
     distanceRuler.clear();
+    angleTool.clear();
     plotOverLine.setStudy(study);
     voiTool.setStudy(study);
     updateScalarBar();

@@ -506,6 +506,21 @@ button { cursor: pointer; }
 .switch.switch--sm::after { width: 12px; height: 12px; }
 .switch.switch--sm:checked::after { transform: translateX(12px); }
 
+/* ---------- Angle tool ---------- */
+.angle-line {
+  stroke: #7bd88f;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.angle-item--draft .angle-line { stroke-dasharray: 5 4; }
+.angle-arc {
+  fill: none;
+  stroke: #7bd88f;
+  stroke-width: 2;
+  paint-order: stroke;
+}
+.angle-handle { fill: #ffffff; stroke: #2f9e4f; stroke-width: 2; }
+
 /* ---------- Plot Over Line ---------- */
 .profile-chart {
   height: 190px;
