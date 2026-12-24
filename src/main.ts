@@ -20,8 +20,13 @@ import { createSuvRangeControl } from './Tools/suv_range';
 import { createSuvThresholdControl } from './Tools/suv_threshold';
 import { createVoiTool } from './Tools/voi_stats';
 import { createGradientOpacityControl } from './Tools/gradient_opacity';
-import { createColorMapEditorControl } from './Tools/colormap_editor';
+import { createColorMapEditorControl, type ColorMapEditorState } from './Tools/colormap_editor';
 import { createIsosurfacePanel } from './Tools/isosurface';
+import { createPlotOverLineTool } from './Tools/plot_over_line';
+import { createAngleTool } from './Tools/angle_measure';
+import { createLightingQualityControl } from './Tools/lighting_quality';
+import { createThickSlabControl } from './Tools/thick_slab';
+import { createTurntableControl } from './Tools/cine_turntable';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -142,6 +147,8 @@ renderModeSelect.onchange = () => {
     shadingCheckbox.disabled = projection;
     shadingCheckbox.title = projection ? `Shading does not apply in ${mode} mode` : '';
     airThresholdField.hidden = !AIR_SKIPPING_MODES.has(mode);
+    exitPetMipCine(true); // picking another mode leaves the cine preset (no-op when it's off)
+    syncLightingActive();
     renderer.render();
 };
 
@@ -214,7 +221,141 @@ const ctWindowLevel = createCtWindowLevelControl(
 const shadingCheckbox = document.getElementById('shade') as HTMLInputElement;
 shadingCheckbox.checked = true;
 renderer.setShading(shadingCheckbox.checked, false);
-shadingCheckbox.onchange = () => {renderer.setShading(shadingCheckbox.checked); renderer.render();};
+shadingCheckbox.onchange = () => {
+    renderer.setShading(shadingCheckbox.checked);
+    syncLightingActive();
+    renderer.render();
+};
+
+// Lighting & ray-casting quality
+const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const lightingQuality = createLightingQualityControl(
+    {
+        ambient: byId('light-ambient'),
+        diffuse: byId('light-diffuse'),
+        specular: byId('light-specular'),
+        specularPower: byId('light-specular-power'),
+        ambientValue: byId('light-ambient-value'),
+        diffuseValue: byId('light-diffuse-value'),
+        specularValue: byId('light-specular-value'),
+        specularPowerValue: byId('light-specular-power-value'),
+        lightingNote: byId('lighting-note'),
+        sampleDistance: byId('sample-distance'),
+        sampleDistanceValue: byId('sample-distance-value'),
+        jittering: byId('ray-jitter'),
+        autoAdjust: byId('auto-adjust'),
+        resetButton: byId('lighting-reset'),
+    },
+    renderer
+);
+
+// Lighting only shows with Shading on, and only Composite shades its samples.
+function syncLightingActive(): void {
+    const mode = renderer.getRenderMode();
+    if (!RENDER_MODES[mode].shaded) lightingQuality.setLightingActive(false, `Lighting doesn't apply in ${mode} mode.`);
+    else if (!shadingCheckbox.checked) lightingQuality.setLightingActive(false, 'Turn on Shading to use the lighting sliders.');
+    else lightingQuality.setLightingActive(true);
+}
+syncLightingActive();
+
+// Thick-slab MPR: MIP / MinIP / Mean over a slab around each 2D slice
+createThickSlabControl(
+    {
+        thickness: byId('slab-thickness'),
+        thicknessValue: byId('slab-thickness-value'),
+        mode: byId('slab-mode'),
+    },
+    (slab) => mpr.setSlab(slab)
+);
+
+// Cine turntable: auto-rotate the 3D view about the patient's long axis.
+// The PET MIP cine preset is a temporary look: it saves the settings it changes, and turning it off
+// puts them back. It drives the existing controls so every panel stays in sync.
+const CINE_COLOR_MAP = 'Inverted Grayscale';
+const cinePresetBtn = byId<HTMLButtonElement>('cine-preset');
+let beforeCine: {
+    colorMap: string;
+    colorEditor: ColorMapEditorState;
+    mode: string;
+    ortho: boolean;
+    showPet: boolean;
+    showCt: boolean;
+} | undefined;
+
+function setAndNotify(el: HTMLSelectElement | HTMLInputElement, value: string | boolean): void {
+    if (typeof value === 'boolean') {
+        const box = el as HTMLInputElement;
+        if (box.checked === value) return;
+        box.checked = value;
+    } else {
+        if (el.value === value) return;
+        el.value = value;
+    }
+    el.dispatchEvent(new Event('change'));
+}
+
+function syncCinePresetButton(): void {
+    cinePresetBtn.textContent = beforeCine ? 'Exit MIP cine' : 'PET MIP cine';
+    cinePresetBtn.setAttribute('aria-pressed', String(!!beforeCine));
+}
+
+function enterPetMipCine(): void {
+    const saved = {
+        colorMap: colorMapSelect.value,
+        colorEditor: colorMapEditor.getState(),
+        mode: renderModeSelect.value,
+        ortho: orthoCheckbox.checked,
+        showPet: showPetCheckbox.checked,
+        showCt: showCtCheckbox.checked,
+    };
+    const stops = COLOR_MAPS.find((c) => c.name === CINE_COLOR_MAP)!.stops;
+    colorMapSelect.value = CINE_COLOR_MAP;
+    colorMapEditor.setState({ presetName: CINE_COLOR_MAP, stops, invert: false, logScale: false });
+    setAndNotify(renderModeSelect, 'MIP');
+    setAndNotify(orthoCheckbox, true);
+    setAndNotify(showPetCheckbox, true);
+    if (!showCtCheckbox.disabled) setAndNotify(showCtCheckbox, false);
+    // The default curve fades out the highest uptake, which would hide the hottest lesions in a MIP.
+    // An active SUV threshold has its own curve that keeps them, so leave that one alone.
+    if (!suvThreshold.isEnabled()) opacityEditor?.setFlat(true);
+    beforeCine = saved;
+    syncCinePresetButton();
+    renderer.setCameraView('A');
+    renderer.setTurntable({ playing: true });
+}
+
+/** Undo the preset. `keepMode` is for when the user left it by picking another render mode. */
+function exitPetMipCine(keepMode = false): void {
+    if (!beforeCine) return;
+    const saved = beforeCine;
+    beforeCine = undefined;
+    syncCinePresetButton();
+    // A colour map picked while the preset was on is a deliberate choice, so it stays.
+    if (colorMapSelect.value === CINE_COLOR_MAP) {
+        colorMapSelect.value = saved.colorMap;
+        colorMapEditor.setState(saved.colorEditor);
+    }
+    opacityEditor?.setFlat(false);
+    renderer.setPetThreshold(suvThreshold.getCutoff(), false);
+    if (!keepMode) setAndNotify(renderModeSelect, saved.mode);
+    if (!keepMode || RENDER_MODES[renderModeSelect.value as RenderMode].shaded) setAndNotify(orthoCheckbox, saved.ortho);
+    setAndNotify(showPetCheckbox, saved.showPet);
+    if (!showCtCheckbox.disabled) setAndNotify(showCtCheckbox, saved.showCt);
+    if (!keepMode) renderer.setTurntable({ playing: false });
+    renderer.render();
+}
+createTurntableControl(
+    {
+        playButton: byId('cine-play'),
+        speed: byId('cine-speed'),
+        speedValue: byId('cine-speed-value'),
+        direction: byId('cine-direction'),
+        presetButton: cinePresetBtn,
+        hintEl: byId('cine-hint'),
+    },
+    renderer,
+    () => (beforeCine ? exitPetMipCine() : enterPetMipCine())
+);
 
 
 // Gradient Opacity Modulation Logic
@@ -374,21 +515,49 @@ const isosurfacePanel = createIsosurfacePanel(
     renderer.getIsosurfaces()
 );
 
-//keep Ruler mode and VOI mode mutually exclusive so clicks never collide
-rulerActiveCheckbox.onchange = () => {
-    if (rulerActiveCheckbox.checked && voiActiveCheckbox.checked) {
-        voiActiveCheckbox.checked = false;
-        voiTool.setActive(false);
+// Plot Over Line: PET / CT intensity profile along a drawn line
+const profileActiveCheckbox = document.getElementById('profile-active') as HTMLInputElement;
+const plotOverLine = createPlotOverLineTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    {
+        hintEl: document.getElementById('profile-hint') as HTMLElement,
+        chartEl: document.getElementById('profile-chart') as HTMLElement,
+        readoutEl: document.getElementById('profile-readout') as HTMLElement,
+        summaryEl: document.getElementById('profile-summary') as HTMLElement,
+        clearBtn: document.getElementById('profile-clear') as HTMLButtonElement,
     }
-    distanceRuler.setActive(rulerActiveCheckbox.checked);
-};
-voiActiveCheckbox.onchange = () => {
-    if (voiActiveCheckbox.checked && rulerActiveCheckbox.checked) {
-        rulerActiveCheckbox.checked = false;
-        distanceRuler.setActive(false);
-    }
-    voiTool.setActive(voiActiveCheckbox.checked);
-};
+);
+
+// Angle: 3-point protractor on the slices or the 3D view
+const angleActiveCheckbox = document.getElementById('angle-active') as HTMLInputElement;
+const angleTool = createAngleTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    document.getElementById('angle-list') as HTMLElement,
+    document.getElementById('angle-clear') as HTMLButtonElement,
+    document.getElementById('angle-hint') as HTMLElement
+);
+
+// Ruler, Angle, VOI and Profile modes all take left-clicks, so only one can be on at a time.
+// The others are switched off before the chosen one turns on (they share the crosshair cursor).
+const clickModes = [
+    { checkbox: rulerActiveCheckbox, tool: distanceRuler },
+    { checkbox: angleActiveCheckbox, tool: angleTool },
+    { checkbox: voiActiveCheckbox, tool: voiTool },
+    { checkbox: profileActiveCheckbox, tool: plotOverLine },
+];
+for (const mode of clickModes) {
+    mode.checkbox.onchange = () => {
+        if (mode.checkbox.checked) {
+            for (const other of clickModes) {
+                if (other !== mode && other.checkbox.checked) {
+                    other.checkbox.checked = false;
+                    other.tool.setActive(false);
+                }
+            }
+        }
+        mode.tool.setActive(mode.checkbox.checked);
+    };
+}
 
 
 // SUV Thresholding / Hotspot Isolation Logic
@@ -503,7 +672,9 @@ function describeStudy(study: VolumeStudy): string {
 }
 
 function showStudy(study: VolumeStudy): void {
+    exitPetMipCine();
     renderer.setStudy(study);
+    lightingQuality.refresh();
     syncAirThresholdInput();
     isosurfacePanel.refresh();
 
@@ -562,6 +733,8 @@ function showStudy(study: VolumeStudy): void {
     infoEl.textContent = describeStudy(study);
     hoverProbe.clear();
     distanceRuler.clear();
+    angleTool.clear();
+    plotOverLine.setStudy(study);
     voiTool.setStudy(study);
     updateScalarBar();
     renderer.render();

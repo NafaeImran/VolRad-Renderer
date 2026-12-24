@@ -39,6 +39,18 @@ import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../T
 import { buildThresholdOpacity } from '../Tools/suv_threshold';
 import { createIsosurfaceTool, type IsosurfaceTool } from '../Tools/isosurface';
 import {
+    DEFAULT_LIGHTING,
+    DEFAULT_QUALITY,
+    type LightingState,
+    type QualityState,
+} from '../Tools/lighting_quality';
+import {
+    DEFAULT_TURNTABLE,
+    rotateAboutZ,
+    rotateDirAboutZ,
+    type TurntableState,
+} from '../Tools/cine_turntable';
+import {
     applyGradientOpacity,
     DEFAULT_GRADIENT_OPACITY,
     type GradientOpacityState,
@@ -135,6 +147,12 @@ const PROJECTION_SHADER_FIXES = [
     ], true),
 ];
 
+/**
+ * With jittering off, every ray starts one full step in instead of at a random fraction of a step,
+ * so samples line up in slabs and the wood-grain banding becomes visible. (vtk.js 38 always jitters.)
+ */
+const NO_JITTER_FIX = fragmentFix('float jitter = 0.01 + 0.99 * fragmentSeed;', ['float jitter = 1.0;']);
+
 export class VolumeRenderer {
 
     private grw: vtkGenericRenderWindow;
@@ -150,6 +168,13 @@ export class VolumeRenderer {
     private renderMode: RenderMode = 'Composite';
     private shadingRequested = false;
     private airThreshold = 0;
+    private lighting: LightingState = { ...DEFAULT_LIGHTING };
+    private quality: QualityState = { ...DEFAULT_QUALITY };
+    private minSpacing?: number;
+    private turntable: TurntableState = { ...DEFAULT_TURNTABLE };
+    private turntableFrame = 0;
+    private turntableLastTime = 0;
+    private turntableListeners: Array<(state: TurntableState, reason: 'user' | 'interaction') => void> = [];
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -180,9 +205,8 @@ export class VolumeRenderer {
         new ResizeObserver(() => this.grw?.resize()).observe(container);
 
         this.mapper = vtkVolumeMapper.newInstance();
-        (this.mapper.getViewSpecificProperties() as Record<string, unknown>).OpenGL = {
-            ShaderReplacements: PROJECTION_SHADER_FIXES,
-        };
+        this.applyShaderFixes();
+        this.mapper.setAutoAdjustSampleDistances(this.quality.autoAdjust);
         this.volume = vtkVolume.newInstance();
         this.volume.setMapper(this.mapper);
         this.colorTransferFunction = vtkColorTransferFunction.newInstance();
@@ -195,9 +219,7 @@ export class VolumeRenderer {
         prop.setRGBTransferFunction(0, this.colorTransferFunction);
         prop.setScalarOpacity(0, this.opacityTransferFunction);
         prop.setInterpolationTypeToLinear();
-        prop.setAmbient(0.25);
-        prop.setDiffuse(0.75);
-        prop.setSpecular(0.2);
+        this.applyLighting();
 
         this.orientationCube = createOrientationCube(
             this.grw.getInteractor(),
@@ -223,6 +245,13 @@ export class VolumeRenderer {
         container.addEventListener('pointerleave', () => {
             this.hoverCallback?.(null);
         });
+
+        // Grabbing the 3D view (drag, click or wheel) pauses the cine turntable.
+        const pauseOnInteraction = () => {
+            if (this.turntable.playing) this.updateTurntable({ playing: false }, 'interaction');
+        };
+        container.addEventListener('pointerdown', pauseOnInteraction, { capture: true });
+        container.addEventListener('wheel', pauseOnInteraction, { capture: true, passive: true });
     }
 
     setStudy(study: VolumeStudy) {
@@ -253,7 +282,8 @@ export class VolumeRenderer {
             ctColor: this.ctColorTransferFunction,
             spacing: Math.min(minSpacing, ...(study.ct?.geometry.spacing ?? [])),
         });
-        this.mapper.setSampleDistance(minSpacing * 0.5);
+        this.minSpacing = minSpacing;
+        this.applySampleDistance();
 
         const prop = this.volume.getProperty();
         prop.setIndependentComponents(true);
@@ -315,6 +345,64 @@ export class VolumeRenderer {
 
     getAirThreshold(): number {
         return this.airThreshold;
+    }
+
+    /** Ambient / diffuse / specular coefficients; visible only while shading is on. */
+    setLighting(lighting: Partial<LightingState>, rerender = true): void {
+        Object.assign(this.lighting, lighting);
+        this.applyLighting();
+        if (rerender) this.render();
+    }
+
+    getLighting(): LightingState {
+        return { ...this.lighting };
+    }
+
+    /** Ray step (× smallest voxel spacing), jittering, and adaptive resolution while interacting. */
+    setQuality(quality: Partial<QualityState>, rerender = true): void {
+        const jitterChanged = quality.jittering !== undefined && quality.jittering !== this.quality.jittering;
+        Object.assign(this.quality, quality);
+        this.applySampleDistance();
+        this.mapper.setAutoAdjustSampleDistances(this.quality.autoAdjust);
+        if (jitterChanged) this.applyShaderFixes();
+        if (rerender) this.render();
+    }
+
+    getQuality(): QualityState {
+        return { ...this.quality };
+    }
+
+    /** Smallest PET voxel spacing (mm), which the sample distance is relative to. */
+    getMinSpacing(): number | undefined {
+        return this.minSpacing;
+    }
+
+    private applyLighting(): void {
+        const prop = this.volume.getProperty();
+        prop.setAmbient(this.lighting.ambient);
+        prop.setDiffuse(this.lighting.diffuse);
+        prop.setSpecular(this.lighting.specular);
+        prop.setSpecularPower(this.lighting.specularPower);
+    }
+
+    private applySampleDistance(): void {
+        if (this.minSpacing === undefined) return;
+        const distance = this.minSpacing * this.quality.sampleDistanceFactor;
+        this.mapper.setSampleDistance(distance);
+        // Only a warning threshold in vtk.js 38, but keep it above the real step count to avoid console spam.
+        const b = this.imageData?.getBounds();
+        const diagonal = b ? Math.hypot(b[1] - b[0], b[3] - b[2], b[5] - b[4]) : 0;
+        this.mapper.setMaximumSamplesPerRay(Math.max(1000, Math.ceil((diagonal / distance) * 1.1)));
+    }
+
+    /**
+     * The mapper compares its replacement list by content, so assigning a new list makes it
+     * rebuild the shader on the next render.
+     */
+    private applyShaderFixes(): void {
+        (this.mapper.getViewSpecificProperties() as Record<string, unknown>).OpenGL = {
+            ShaderReplacements: this.quality.jittering ? PROJECTION_SHADER_FIXES : [...PROJECTION_SHADER_FIXES, NO_JITTER_FIX],
+        };
     }
 
 
@@ -481,6 +569,60 @@ export class VolumeRenderer {
             else this.rollAnimation = undefined;
         };
         requestAnimationFrame(step);
+    }
+
+    /** Cine turntable: play/pause, speed (deg/s) and direction of the orbit about the head–foot axis. */
+    setTurntable(state: Partial<TurntableState>): void {
+        this.updateTurntable(state, 'user');
+    }
+
+    getTurntable(): TurntableState {
+        return { ...this.turntable };
+    }
+
+    onTurntableChange(cb: (state: TurntableState, reason: 'user' | 'interaction') => void): void {
+        this.turntableListeners.push(cb);
+    }
+
+    private updateTurntable(state: Partial<TurntableState>, reason: 'user' | 'interaction'): void {
+        const wasPlaying = this.turntable.playing;
+        Object.assign(this.turntable, state);
+        if (this.turntable.playing && !wasPlaying) {
+            this.rollAnimation = undefined;
+            this.turntableLastTime = performance.now();
+            this.turntableFrame = requestAnimationFrame(this.turntableStep);
+        } else if (!this.turntable.playing && wasPlaying) {
+            cancelAnimationFrame(this.turntableFrame);
+        }
+        for (const cb of this.turntableListeners) cb(this.getTurntable(), reason);
+    }
+
+    private turntableStep = (now: number): void => {
+        if (!this.turntable.playing) return;
+        // Clamp the step so a backgrounded tab doesn't jump when it comes back.
+        const dt = Math.min(0.1, (now - this.turntableLastTime) / 1000);
+        this.turntableLastTime = now;
+        this.orbitAboutZ(this.turntable.direction * this.turntable.speed * dt);
+        this.turntableFrame = requestAnimationFrame(this.turntableStep);
+    };
+
+    /**
+     * Orbit the camera about the world head–foot (+Z) axis through the volume centre. Unlike
+     * camera.azimuth (which turns about the view-up), this stays a true turntable after a roll
+     * or from the S/I views.
+     */
+    private orbitAboutZ(deg: number): void {
+        if (!this.study || deg === 0) return;
+        const renderer = this.grw.getRenderer();
+        const camera = renderer.getActiveCamera();
+        const [xmin, xmax, ymin, ymax, zmin, zmax] = worldBounds(this.study.pet.geometry);
+        const centre: Vec3 = [(xmin + xmax) / 2, (ymin + ymax) / 2, (zmin + zmax) / 2];
+        camera.setPosition(...rotateAboutZ(camera.getPosition() as Vec3, centre, deg));
+        camera.setFocalPoint(...rotateAboutZ(camera.getFocalPoint() as Vec3, centre, deg));
+        camera.setViewUp(...rotateDirAboutZ(camera.getViewUp() as Vec3, deg));
+        renderer.resetCameraClippingRange();
+        this.orientationCube.updateOrientation();
+        this.render();
     }
 
     setOrientationCubeVisible(visible: boolean, rerender = true): void {
@@ -681,7 +823,7 @@ export class VolumeRenderer {
             );
         }
         if (rerender) this.render();
-    }
+        }
 
 
 }

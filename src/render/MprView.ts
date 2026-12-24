@@ -17,6 +17,7 @@ import { toImageData } from './toImageData';
 import { clampAlpha } from '../Tools/fusion_blend';
 import type { RulerViewport } from '../Tools/distance_ruler';
 import { CROSSHAIR_COLORS, dominantAxis } from '../Tools/crosshairs';
+import { SLAB_MODES, slabLabel, type SlabSettings } from '../Tools/thick_slab';
 
 
 export type MprOrientation = 'axial' | 'coronal' | 'sagittal';
@@ -59,6 +60,33 @@ function stepAlongAxis(g: VolumeGeometry, axis: number): number {
     return step;
 }
 
+/**
+ * Fix for vtk.js's thick-slab loop (same in 38.0.9 and 38.3.3, the latest release). Each step
+ * samples both sides of the slice, but the offset was "samples taken so far × step", which grows
+ * twice as fast as the distance check, so a slab reached about its full thickness on each side
+ * (double the requested slab). A per-step counter gives offsets of 1, 2, 3… steps on both sides,
+ * with the last sample exactly at thickness / 2. numSlices still counts samples for Mean.
+ * Applied after vtk.js inserts the slab code (replaceFirst: false).
+ */
+const SLAB_SHADER_FIX = {
+    ShaderReplacements: [
+        {
+            shaderType: 'Fragment',
+            originalValue: 'float distTraveled = length(normalxspacing);',
+            replacementValue: 'float distTraveled = length(normalxspacing);\nfloat slabStepIndex = 0.0;',
+            replaceFirst: false,
+            replaceAll: false,
+        },
+        {
+            shaderType: 'Fragment',
+            originalValue: 'float fnumSlices = float(numSlices);',
+            replacementValue: 'slabStepIndex += 1.0;\n  float fnumSlices = slabStepIndex;',
+            replaceFirst: false,
+            replaceAll: false,
+        },
+    ],
+};
+
 /** One orthogonal slice viewport: CT grayscale underneath, PET colour on a transparent layer above. */
 class SliceView {
     readonly orientation: MprOrientation;
@@ -74,6 +102,7 @@ class SliceView {
     private readonly petMapper = vtkImageResliceMapper.newInstance();
     private readonly slider: HTMLInputElement;
     private readonly readout: HTMLElement;
+    private readonly slabBadge: HTMLElement;
 
     private bounds = [0, 0, 0, 0, 0, 0];
     private step = 1;
@@ -109,6 +138,12 @@ class SliceView {
         this.readout = readout;
         this.pane = pane;
 
+        // Corner annotation showing the active slab, next to the pane label.
+        this.slabBadge = document.createElement('span');
+        this.slabBadge.className = 'pane__label pane__slab';
+        this.slabBadge.hidden = true;
+        pane.querySelector('.pane__label')?.after(this.slabBadge);
+
         this.grw = vtkGenericRenderWindow.newInstance({ background: [0, 0, 0] });
         this.grw.setContainer(container);
         this.base = this.grw.getRenderer();
@@ -135,6 +170,7 @@ class SliceView {
         this.plane.setNormal(...ORIENTATIONS[orientation].dop.map(Math.abs) as Vec3);
         for (const [mapper, slice] of [[this.ctMapper, this.ctSlice], [this.petMapper, this.petSlice]] as const) {
             mapper.setSlicePlane(this.plane);
+            (mapper.getViewSpecificProperties() as Record<string, unknown>).OpenGL = SLAB_SHADER_FIX;
             slice.setMapper(mapper);
             const prop = slice.getProperty();
             prop.setInterpolationTypeToLinear();
@@ -235,6 +271,21 @@ class SliceView {
         this.needsFit = true;
         this.setIndex(Math.floor((this.count - 1) / 2));
         if (this.isShown()) this.fitCamera();
+    }
+
+    /**
+     * Thick slab: both layers combine the voxels within thickness/2 either side of the slice
+     * (max, min or mean), on the GPU, before colour mapping. 0 mm is a normal thin slice.
+     */
+    setSlab(slab: SlabSettings): void {
+        for (const mapper of [this.ctMapper, this.petMapper]) {
+            mapper.setSlabThickness(slab.thickness);
+            mapper.setSlabType(SLAB_MODES[slab.mode].type);
+        }
+        const label = slabLabel(slab);
+        this.slabBadge.textContent = label;
+        this.slabBadge.hidden = !label;
+        this.requestRender();
     }
 
     /** Per-layer opacity from the fusion state. Opacity functions are owned by MprViews. */
@@ -589,6 +640,11 @@ export class MprViews {
 
     resetCameras(): void {
         for (const v of this.views) v.fitCamera();
+    }
+
+    /** Apply a thick-slab projection (or 0 mm for thin slices) to all three views. */
+    setSlab(slab: SlabSettings): void {
+        for (const v of this.views) v.setSlab(slab);
     }
 
     render(): void {

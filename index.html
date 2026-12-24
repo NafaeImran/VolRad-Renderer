@@ -130,6 +130,116 @@
 
           <div class="card">
             <div class="card__head">
+              <h2 class="card__title">Cine Turntable</h2>
+              <p class="card__sub">360° rotation</p>
+            </div>
+
+            <p id="cine-hint" class="ruler-hint"></p>
+
+            <div class="field btn-row">
+              <button id="cine-play" class="btn btn--tonal" type="button" aria-pressed="false">▶ Play</button>
+              <button id="cine-preset" class="btn btn--tonal" type="button" title="Inverted greyscale PET, MIP, orthographic, front view, CT hidden, then play. Click again to restore your settings.">PET MIP cine</button>
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="cine-speed">Rotation speed</label>
+                <span id="cine-speed-value" class="field__value"></span>
+              </div>
+              <input type="range" id="cine-speed" class="range" />
+            </div>
+
+            <div class="field">
+              <label for="cine-direction">Direction</label>
+              <select id="cine-direction" class="select"></select>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Lighting &amp; Quality</h2>
+              <p class="card__sub">ray casting</p>
+            </div>
+
+            <p id="lighting-note" class="ruler-hint" hidden></p>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="light-ambient">Ambient</label>
+                <span id="light-ambient-value" class="field__value"></span>
+              </div>
+              <input type="range" id="light-ambient" class="range" min="0" max="1" step="0.01" />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="light-diffuse">Diffuse</label>
+                <span id="light-diffuse-value" class="field__value"></span>
+              </div>
+              <input type="range" id="light-diffuse" class="range" min="0" max="1" step="0.01" />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="light-specular">Specular</label>
+                <span id="light-specular-value" class="field__value"></span>
+              </div>
+              <input type="range" id="light-specular" class="range" min="0" max="1" step="0.01" />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="light-specular-power">Specular power</label>
+                <span id="light-specular-power-value" class="field__value"></span>
+              </div>
+              <input type="range" id="light-specular-power" class="range" min="1" max="100" step="1" />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="sample-distance" title="Ray step as a multiple of the smallest voxel spacing. Smaller is sharper but slower.">Sample distance</label>
+                <span id="sample-distance-value" class="field__value"></span>
+              </div>
+              <input type="range" id="sample-distance" class="range" step="0.05" />
+            </div>
+
+            <div class="field field--inline">
+              <label for="ray-jitter" title="Randomly offsets each ray's start to hide wood-grain banding.">Ray jittering</label>
+              <input type="checkbox" id="ray-jitter" class="switch" />
+            </div>
+
+            <div class="field field--inline">
+              <label for="auto-adjust" title="Renders at lower resolution while the camera moves, to keep large volumes smooth.">Adaptive interaction</label>
+              <input type="checkbox" id="auto-adjust" class="switch" />
+            </div>
+
+            <div class="field">
+              <button id="lighting-reset" class="btn btn--tonal" type="button">Reset to defaults</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Thick Slab</h2>
+              <p class="card__sub">2D slice views</p>
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="slab-thickness" title="Total thickness, centred on the current slice. 0 mm shows a normal thin slice.">Slab thickness</label>
+                <span id="slab-thickness-value" class="field__value"></span>
+              </div>
+              <input type="range" id="slab-thickness" class="range" />
+            </div>
+
+            <div class="field">
+              <label for="slab-mode">Slab mode</label>
+              <select id="slab-mode" class="select"></select>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
               <h2 class="card__title">3D Crop Box</h2>
               <p class="card__sub">drag handles</p>
             </div>
@@ -205,6 +315,25 @@
 
           <div class="card">
             <div class="card__head">
+              <h2 class="card__title">Angle</h2>
+              <p class="card__sub">3-point, 2D &amp; 3D</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="angle-active">Angle mode</label>
+              <input type="checkbox" id="angle-active" class="switch" />
+            </div>
+
+            <p id="angle-hint" class="ruler-hint"></p>
+            <div id="angle-list" class="ruler-list"></div>
+
+            <div class="field">
+              <button id="angle-clear" class="btn btn--tonal" type="button" disabled>Clear angles</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
               <h2 class="card__title">3D VOI Stats</h2>
               <p class="card__sub">SUV &amp; HU</p>
             </div>
@@ -259,6 +388,27 @@
 
             <p id="iso-status" class="ruler-hint" aria-live="polite"></p>
             <div id="iso-list" class="ruler-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Plot Over Line</h2>
+              <p class="card__sub">PET / CT profile</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="profile-active">Profile mode</label>
+              <input type="checkbox" id="profile-active" class="switch" />
+            </div>
+
+            <p id="profile-hint" class="ruler-hint"></p>
+            <div id="profile-chart" class="profile-chart"></div>
+            <p id="profile-readout" class="profile-readout"></p>
+            <p id="profile-summary" class="profile-readout"></p>
+
+            <div class="field">
+              <button id="profile-clear" class="btn btn--tonal" type="button" disabled>Clear line</button>
+            </div>
           </div>
 
           <div class="card">
