@@ -546,6 +546,78 @@ button { cursor: pointer; }
 }
 .voi-stats__row strong { color: var(--text); font-weight: 600; }
 
+/* ---------- Full color map editor ---------- */
+.cmap-bar {
+  position: relative;
+  margin: 8px 0 12px;
+  padding-bottom: 10px;
+}
+.cmap-bar__canvas {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  cursor: crosshair;
+}
+.cmap-bar__track {
+  position: relative;
+  height: 16px;
+  margin-top: -6px;
+}
+.cmap-bar__ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.cmap-stop {
+  position: absolute;
+  top: 0;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1.5px var(--text);
+  transform: translateX(-50%);
+  cursor: grab;
+}
+.cmap-stop:active { cursor: grabbing; }
+.cmap-stop--selected {
+  box-shadow: 0 0 0 2px var(--pet);
+  z-index: 2;
+}
+.cmap-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.cmap-color-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  margin-right: auto;
+}
+.cmap-color-input {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.btn--sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--fs-xs);
+}
+
 /* ---------- Toggle switch (styled checkbox) ---------- */
 .switch {
   appearance: none; -webkit-appearance: none;
