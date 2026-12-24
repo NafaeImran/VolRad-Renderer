@@ -22,6 +22,7 @@ import { createVoiTool } from './Tools/voi_stats';
 import { createGradientOpacityControl } from './Tools/gradient_opacity';
 import { createColorMapEditorControl } from './Tools/colormap_editor';
 import { createIsosurfacePanel } from './Tools/isosurface';
+import { createPlotOverLineTool } from './Tools/plot_over_line';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -374,21 +375,39 @@ const isosurfacePanel = createIsosurfacePanel(
     renderer.getIsosurfaces()
 );
 
-//keep Ruler mode and VOI mode mutually exclusive so clicks never collide
-rulerActiveCheckbox.onchange = () => {
-    if (rulerActiveCheckbox.checked && voiActiveCheckbox.checked) {
-        voiActiveCheckbox.checked = false;
-        voiTool.setActive(false);
+// Plot Over Line: PET / CT intensity profile along a drawn line
+const profileActiveCheckbox = document.getElementById('profile-active') as HTMLInputElement;
+const plotOverLine = createPlotOverLineTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    {
+        hintEl: document.getElementById('profile-hint') as HTMLElement,
+        chartEl: document.getElementById('profile-chart') as HTMLElement,
+        readoutEl: document.getElementById('profile-readout') as HTMLElement,
+        summaryEl: document.getElementById('profile-summary') as HTMLElement,
+        clearBtn: document.getElementById('profile-clear') as HTMLButtonElement,
     }
-    distanceRuler.setActive(rulerActiveCheckbox.checked);
-};
-voiActiveCheckbox.onchange = () => {
-    if (voiActiveCheckbox.checked && rulerActiveCheckbox.checked) {
-        rulerActiveCheckbox.checked = false;
-        distanceRuler.setActive(false);
-    }
-    voiTool.setActive(voiActiveCheckbox.checked);
-};
+);
+
+// Ruler, VOI and Profile modes all take left-clicks, so only one can be on at a time.
+// The others are switched off before the chosen one turns on (they share the crosshair cursor).
+const clickModes = [
+    { checkbox: rulerActiveCheckbox, tool: distanceRuler },
+    { checkbox: voiActiveCheckbox, tool: voiTool },
+    { checkbox: profileActiveCheckbox, tool: plotOverLine },
+];
+for (const mode of clickModes) {
+    mode.checkbox.onchange = () => {
+        if (mode.checkbox.checked) {
+            for (const other of clickModes) {
+                if (other !== mode && other.checkbox.checked) {
+                    other.checkbox.checked = false;
+                    other.tool.setActive(false);
+                }
+            }
+        }
+        mode.tool.setActive(mode.checkbox.checked);
+    };
+}
 
 
 // SUV Thresholding / Hotspot Isolation Logic
@@ -562,6 +581,7 @@ function showStudy(study: VolumeStudy): void {
     infoEl.textContent = describeStudy(study);
     hoverProbe.clear();
     distanceRuler.clear();
+    plotOverLine.setStudy(study);
     voiTool.setStudy(study);
     updateScalarBar();
     renderer.render();
