@@ -26,14 +26,15 @@ import { ctFuser } from '../Tools/ct_fuser';
 import { buildCtWindowOpacity, CT_WL_PRESETS, windowLevelRange } from '../Tools/ct_window_level';
 import { clampAlpha, computeFusionWeights } from '../Tools/fusion_blend';
 import {
-    AXIS_VIEWS,
+    CAMERA_VIEWS,
     createOrientationCube,
-    type AxisView,
+    type CameraView,
     type OrientationCube,
 } from '../Tools/orientation_cube';
 import { pickVolumeRay } from '../Tools/hover_probe';
 import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
 import type { RulerViewport } from '../Tools/distance_ruler';
+import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
 
 
 export class VolumeRenderer {
@@ -44,6 +45,9 @@ export class VolumeRenderer {
     private volume: vtkVolume;
     private orientationCube: OrientationCube;
     private croppingBox: CroppingBoxTool;
+    private clippingPlane: ClippingPlaneTool;
+    private cutFaceImages: vtkImageData[] = [];
+    private rollAnimation?: { total: number; applied: number; start: number };
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -98,6 +102,11 @@ export class VolumeRenderer {
             this.mapper,
             () => this.render()
         );
+        this.clippingPlane = createClippingPlane(
+            this.grw.getRenderer(),
+            this.mapper,
+            () => this.render()
+        );
 
         //ray-probe the 3D volume on mouse hover (skip while dragging camera)
         container.addEventListener('pointermove', (e) => {
@@ -120,8 +129,22 @@ export class VolumeRenderer {
         this.imageData?.delete();
         this.imageData = newImage;
         this.croppingBox.setImage(newImage);
+        this.clippingPlane.setImage(newImage);
 
         const minSpacing = Math.min(...study.pet.geometry.spacing);
+
+        // The cut face reslices each channel on its own grid; the fused image can't be reused for that.
+        for (const img of this.cutFaceImages) img.delete();
+        const petFaceImage = this.fused ? toImageData(study.pet) : newImage;
+        const ctFaceImage = this.fused && study.ct ? toImageData(study.ct) : undefined;
+        this.cutFaceImages = this.fused ? [petFaceImage, ...(ctFaceImage ? [ctFaceImage] : [])] : [];
+        this.clippingPlane.setCutFaceSources({
+            petImage: petFaceImage,
+            petColor: this.colorTransferFunction,
+            ctImage: ctFaceImage,
+            ctColor: this.ctColorTransferFunction,
+            spacing: Math.min(minSpacing, ...(study.ct?.geometry.spacing ?? [])),
+        });
         this.mapper.setSampleDistance(minSpacing * 0.5);
 
         const prop = this.volume.getProperty();
@@ -240,13 +263,14 @@ export class VolumeRenderer {
     }
 
     resetCamera() {
-        this.setAxisView('-Y', false);
+        this.setCameraView('A', false);
     }
 
-    setAxisView(view: AxisView, rerender = true): void {
+    setCameraView(view: CameraView, rerender = true): void {
+        this.rollAnimation = undefined;
         const renderer = this.grw.getRenderer();
         const camera = renderer.getActiveCamera();
-        const { dir, viewUp } = AXIS_VIEWS[view];
+        const { dir, viewUp } = CAMERA_VIEWS[view];
 
         let cx = 0;
         let cy = 0;
@@ -266,6 +290,64 @@ export class VolumeRenderer {
         if (rerender) this.render();
     }
 
+    /**
+     * Switch between perspective and parallel (orthographic) projection without the volume
+     * jumping in size: the visible height at the focal point is kept the same both ways.
+     */
+    setParallelProjection(enabled: boolean, rerender = true): void {
+        const renderer = this.grw.getRenderer();
+        const camera = renderer.getActiveCamera();
+        if (camera.getParallelProjection() === enabled) return;
+
+        const halfAngle = (camera.getViewAngle() * Math.PI) / 360;
+        const fp = camera.getFocalPoint();
+        const pos = camera.getPosition();
+        const distance = camera.getDistance();
+
+        if (enabled) {
+            camera.setParallelScale(distance * Math.tan(halfAngle));
+        } else {
+            const newDistance = camera.getParallelScale() / Math.tan(halfAngle);
+            const k = newDistance / distance;
+            camera.setPosition(
+                fp[0] + (pos[0] - fp[0]) * k,
+                fp[1] + (pos[1] - fp[1]) * k,
+                fp[2] + (pos[2] - fp[2]) * k
+            );
+        }
+        camera.setParallelProjection(enabled);
+        renderer.resetCameraClippingRange();
+        if (rerender) this.render();
+    }
+
+    getParallelProjection(): boolean {
+        return this.grw.getRenderer().getActiveCamera().getParallelProjection();
+    }
+
+    /** Animate a spin about the viewing direction; positive degrees turn the image clockwise on screen. */
+    rollCamera(deg: number): void {
+        const pending = this.rollAnimation ? this.rollAnimation.total - this.rollAnimation.applied : 0;
+        const anim = { total: pending + deg, applied: 0, start: performance.now() };
+        this.rollAnimation = anim;
+        const duration = 300;
+
+        const step = (now: number) => {
+            if (this.rollAnimation !== anim) return;
+            const t = Math.min(1, (now - anim.start) / duration);
+            const eased = 1 - (1 - t) ** 3;
+            const target = anim.total * eased;
+            const renderer = this.grw.getRenderer();
+            renderer.getActiveCamera().roll(-(target - anim.applied));
+            anim.applied = target;
+            renderer.resetCameraClippingRange();
+            this.orientationCube.updateOrientation();
+            this.render();
+            if (t < 1) requestAnimationFrame(step);
+            else this.rollAnimation = undefined;
+        };
+        requestAnimationFrame(step);
+    }
+
     setOrientationCubeVisible(visible: boolean, rerender = true): void {
         this.orientationCube.setVisible(visible);
         if (rerender) this.render();
@@ -281,6 +363,26 @@ export class VolumeRenderer {
 
     resetCrop(): void {
         this.croppingBox.reset();
+    }
+
+    setClipPlaneEnabled(enabled: boolean): void {
+        this.clippingPlane.setEnabled(enabled);
+    }
+
+    setClipPlaneFlipped(flipped: boolean): void {
+        this.clippingPlane.setFlipped(flipped);
+    }
+
+    setClipPlaneHandlesVisible(visible: boolean): void {
+        this.clippingPlane.setHandlesVisible(visible);
+    }
+
+    snapClipPlane(axis: SnapAxis): void {
+        this.clippingPlane.snapToAxis(axis);
+    }
+
+    resetClipPlane(): void {
+        this.clippingPlane.reset();
     }
 
     onHover(cb: (world: Vec3 | null) => void): void {

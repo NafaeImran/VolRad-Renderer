@@ -17,7 +17,7 @@ import { createSeriesPickerControl } from './Tools/series_picker';
 import { createHoverProbeControl } from './Tools/hover_probe';
 import { createDistanceRulerTool } from './Tools/distance_ruler';
 import { createSuvRangeControl } from './Tools/suv_range';
-import type { AxisView } from './Tools/orientation_cube';
+import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
 
@@ -88,7 +88,19 @@ const renderModeSelect = document.getElementById('mode') as HTMLSelectElement;
 for (const m of ['MIP', 'Composite'])
     renderModeSelect.add(new Option(m, m));
 renderModeSelect.value = 'Composite';
-renderModeSelect.onchange = () => {renderer.setRenderMode(renderModeSelect.value as 'MIP' | 'Composite'); renderer.render();};
+const orthoCheckbox = document.getElementById('ortho') as HTMLInputElement;
+orthoCheckbox.onchange = () => renderer.setParallelProjection(orthoCheckbox.checked);
+
+// Whole-body MIPs read best without perspective, so switching to MIP turns orthographic on.
+renderModeSelect.onchange = () => {
+    const mode = renderModeSelect.value as 'MIP' | 'Composite';
+    renderer.setRenderMode(mode, false);
+    if (mode === 'MIP' && !orthoCheckbox.checked) {
+        orthoCheckbox.checked = true;
+        renderer.setParallelProjection(true, false);
+    }
+    renderer.render();
+};
 
 
 // Channel Visibility Logic
@@ -162,9 +174,14 @@ showOrientationCheckbox.onchange = () => {
     orientationSnapEl.hidden = !showOrientationCheckbox.checked;
 };
 orientationSnapEl.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-view]');
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!btn) return;
-    renderer.setAxisView(btn.dataset.view as AxisView);
+    if (btn.dataset.view) renderer.setCameraView(btn.dataset.view as CameraView);
+    else if (btn.dataset.roll) renderer.rollCamera(Number(btn.dataset.roll));
+    else if (btn.dataset.reset !== undefined) {
+        renderer.resetCamera();
+        renderer.render();
+    }
 });
 
 
@@ -175,6 +192,36 @@ const hoverProbe = createHoverProbeControl(probeReadoutEl);
 showProbeCheckbox.onchange = () => hoverProbe.setEnabled(showProbeCheckbox.checked);
 mpr.onHover((world) => hoverProbe.update(renderer.getStudy(), world, '2d'));
 renderer.onHover((world) => hoverProbe.update(renderer.getStudy(), world, '3d'));
+
+
+// Clipping Plane Logic
+const clipEnabledCheckbox = document.getElementById('clip-enabled') as HTMLInputElement;
+const clipHandlesCheckbox = document.getElementById('clip-handles') as HTMLInputElement;
+const clipFlipCheckbox = document.getElementById('clip-flip') as HTMLInputElement;
+const clipSnapX = document.getElementById('clip-snap-x') as HTMLButtonElement;
+const clipSnapY = document.getElementById('clip-snap-y') as HTMLButtonElement;
+const clipSnapZ = document.getElementById('clip-snap-z') as HTMLButtonElement;
+const clipResetButton = document.getElementById('clip-reset') as HTMLButtonElement;
+
+clipEnabledCheckbox.onchange = () => {
+    const enabled = clipEnabledCheckbox.checked;
+    clipHandlesCheckbox.disabled = !enabled;
+    clipFlipCheckbox.disabled = !enabled;
+    clipSnapX.disabled = !enabled;
+    clipSnapY.disabled = !enabled;
+    clipSnapZ.disabled = !enabled;
+    clipResetButton.disabled = !enabled;
+    renderer.setClipPlaneEnabled(enabled);
+};
+clipHandlesCheckbox.onchange = () => renderer.setClipPlaneHandlesVisible(clipHandlesCheckbox.checked);
+clipFlipCheckbox.onchange = () => renderer.setClipPlaneFlipped(clipFlipCheckbox.checked);
+clipSnapX.onclick = () => renderer.snapClipPlane('X');
+clipSnapY.onclick = () => renderer.snapClipPlane('Y');
+clipSnapZ.onclick = () => renderer.snapClipPlane('Z');
+clipResetButton.onclick = () => {
+    clipFlipCheckbox.checked = false;
+    renderer.resetClipPlane();
+};
 
 
 // Crosshair Navigation Logic

@@ -7,7 +7,8 @@ import type vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import type vtkRenderWindowInteractor from '@kitware/vtk.js/Rendering/Core/RenderWindowInteractor';
 import type { Vec3 } from '../volume/VolumeStudy';
 
-export type AxisView = '+X' | '-X' | '+Y' | '-Y' | '+Z' | '-Z';
+/** Anatomical camera presets: the side of the patient the camera looks from. */
+export type CameraView = 'A' | 'P' | 'L' | 'R' | 'S' | 'I';
 
 export interface OrientationCube {
     setVisible(visible: boolean): void;
@@ -16,14 +17,14 @@ export interface OrientationCube {
     dispose(): void;
 }
 
-//camera offset direction and up vector for each axis face
-export const AXIS_VIEWS: Record<AxisView, { dir: Vec3; viewUp: Vec3; label: string }> = {
-    '+X': { dir: [1, 0, 0],  viewUp: [0, 0, 1],  label: '+X (Left)' },
-    '-X': { dir: [-1, 0, 0], viewUp: [0, 0, 1],  label: '-X (Right)' },
-    '+Y': { dir: [0, 1, 0],  viewUp: [0, 0, 1],  label: '+Y (Posterior)' },
-    '-Y': { dir: [0, -1, 0], viewUp: [0, 0, 1],  label: '-Y (Anterior)' },
-    '+Z': { dir: [0, 0, 1],  viewUp: [0, -1, 0], label: '+Z (Superior)' },
-    '-Z': { dir: [0, 0, -1], viewUp: [0, -1, 0], label: '-Z (Inferior)' },
+//camera offset direction (from the focal point) and up vector, in LPS world space
+export const CAMERA_VIEWS: Record<CameraView, { dir: Vec3; viewUp: Vec3; label: string }> = {
+    A: { dir: [0, -1, 0], viewUp: [0, 0, 1],  label: 'Anterior (-Y)' },
+    P: { dir: [0, 1, 0],  viewUp: [0, 0, 1],  label: 'Posterior (+Y)' },
+    L: { dir: [1, 0, 0],  viewUp: [0, 0, 1],  label: 'Left (+X)' },
+    R: { dir: [-1, 0, 0], viewUp: [0, 0, 1],  label: 'Right (-X)' },
+    S: { dir: [0, 0, 1],  viewUp: [0, -1, 0], label: 'Superior (+Z)' },
+    I: { dir: [0, 0, -1], viewUp: [0, -1, 0], label: 'Inferior (-Z)' },
 };
 
 //create the 3D +/-X, +/-Y, +/-Z annotated cube locked to the bottom-right corner
