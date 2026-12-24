@@ -18,6 +18,7 @@ import { createHoverProbeControl } from './Tools/hover_probe';
 import { createDistanceRulerTool } from './Tools/distance_ruler';
 import { createSuvRangeControl } from './Tools/suv_range';
 import { createSuvThresholdControl } from './Tools/suv_threshold';
+import { createVoiTool } from './Tools/voi_stats';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -262,7 +263,42 @@ const distanceRuler = createDistanceRulerTool(
     rulerClearButton,
     rulerHintEl
 );
-rulerActiveCheckbox.onchange = () => distanceRuler.setActive(rulerActiveCheckbox.checked);
+
+// 3D VOI SUV Statistics Logic
+const voiActiveCheckbox = document.getElementById('voi-active') as HTMLInputElement;
+const voiShapeSelect = document.getElementById('voi-shape') as HTMLSelectElement;
+const voiRadiusSlider = document.getElementById('voi-radius') as HTMLInputElement;
+const voiRadiusValue = document.getElementById('voi-radius-value') as HTMLSpanElement;
+const voiListEl = document.getElementById('voi-list')!;
+const voiStatsEl = document.getElementById('voi-stats')!;
+const voiClearButton = document.getElementById('voi-clear') as HTMLButtonElement;
+const voiHintEl = document.getElementById('voi-hint')!;
+const voiTool = createVoiTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    voiShapeSelect,
+    voiRadiusSlider,
+    voiRadiusValue,
+    voiListEl,
+    voiStatsEl,
+    voiClearButton,
+    voiHintEl
+);
+
+//keep Ruler mode and VOI mode mutually exclusive so clicks never collide
+rulerActiveCheckbox.onchange = () => {
+    if (rulerActiveCheckbox.checked && voiActiveCheckbox.checked) {
+        voiActiveCheckbox.checked = false;
+        voiTool.setActive(false);
+    }
+    distanceRuler.setActive(rulerActiveCheckbox.checked);
+};
+voiActiveCheckbox.onchange = () => {
+    if (voiActiveCheckbox.checked && rulerActiveCheckbox.checked) {
+        rulerActiveCheckbox.checked = false;
+        distanceRuler.setActive(false);
+    }
+    voiTool.setActive(voiActiveCheckbox.checked);
+};
 
 
 // SUV Thresholding / Hotspot Isolation Logic
@@ -432,6 +468,7 @@ function showStudy(study: VolumeStudy): void {
     infoEl.textContent = describeStudy(study);
     hoverProbe.clear();
     distanceRuler.clear();
+    voiTool.setStudy(study);
     updateScalarBar();
     renderer.render();
 }
