@@ -290,6 +290,40 @@ export class VolumeRenderer {
         if (rerender) this.render();
     }
 
+    /**
+     * Switch between perspective and parallel (orthographic) projection without the volume
+     * jumping in size: the visible height at the focal point is kept the same both ways.
+     */
+    setParallelProjection(enabled: boolean, rerender = true): void {
+        const renderer = this.grw.getRenderer();
+        const camera = renderer.getActiveCamera();
+        if (camera.getParallelProjection() === enabled) return;
+
+        const halfAngle = (camera.getViewAngle() * Math.PI) / 360;
+        const fp = camera.getFocalPoint();
+        const pos = camera.getPosition();
+        const distance = camera.getDistance();
+
+        if (enabled) {
+            camera.setParallelScale(distance * Math.tan(halfAngle));
+        } else {
+            const newDistance = camera.getParallelScale() / Math.tan(halfAngle);
+            const k = newDistance / distance;
+            camera.setPosition(
+                fp[0] + (pos[0] - fp[0]) * k,
+                fp[1] + (pos[1] - fp[1]) * k,
+                fp[2] + (pos[2] - fp[2]) * k
+            );
+        }
+        camera.setParallelProjection(enabled);
+        renderer.resetCameraClippingRange();
+        if (rerender) this.render();
+    }
+
+    getParallelProjection(): boolean {
+        return this.grw.getRenderer().getActiveCamera().getParallelProjection();
+    }
+
     /** Animate a spin about the viewing direction; positive degrees turn the image clockwise on screen. */
     rollCamera(deg: number): void {
         const pending = this.rollAnimation ? this.rollAnimation.total - this.rollAnimation.applied : 0;
