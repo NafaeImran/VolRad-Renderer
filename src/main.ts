@@ -87,7 +87,19 @@ const renderModeSelect = document.getElementById('mode') as HTMLSelectElement;
 for (const m of ['MIP', 'Composite'])
     renderModeSelect.add(new Option(m, m));
 renderModeSelect.value = 'Composite';
-renderModeSelect.onchange = () => {renderer.setRenderMode(renderModeSelect.value as 'MIP' | 'Composite'); renderer.render();};
+const orthoCheckbox = document.getElementById('ortho') as HTMLInputElement;
+orthoCheckbox.onchange = () => renderer.setParallelProjection(orthoCheckbox.checked);
+
+// Whole-body MIPs read best without perspective, so switching to MIP turns orthographic on.
+renderModeSelect.onchange = () => {
+    const mode = renderModeSelect.value as 'MIP' | 'Composite';
+    renderer.setRenderMode(mode, false);
+    if (mode === 'MIP' && !orthoCheckbox.checked) {
+        orthoCheckbox.checked = true;
+        renderer.setParallelProjection(true, false);
+    }
+    renderer.render();
+};
 
 
 // Channel Visibility Logic
