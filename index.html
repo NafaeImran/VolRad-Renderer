@@ -193,6 +193,26 @@
 
           <div class="card">
             <div class="card__head">
+              <h2 class="card__title">Thick Slab</h2>
+              <p class="card__sub">2D slice views</p>
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="slab-thickness" title="Total thickness, centred on the current slice. 0 mm shows a normal thin slice.">Slab thickness</label>
+                <span id="slab-thickness-value" class="field__value"></span>
+              </div>
+              <input type="range" id="slab-thickness" class="range" />
+            </div>
+
+            <div class="field">
+              <label for="slab-mode">Slab mode</label>
+              <select id="slab-mode" class="select"></select>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
               <h2 class="card__title">3D Crop Box</h2>
               <p class="card__sub">drag handles</p>
             </div>

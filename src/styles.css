@@ -191,6 +191,9 @@ button { cursor: pointer; }
   color: #fff;
 }
 .pane__slider { flex: 1; min-width: 0; margin: 0; accent-color: #fff; }
+/* Slab annotation sits right after the pane label; the auto margin keeps the expand button on the right. */
+.pane__slab { margin: 0 auto 0 6px; color: #ffd54a; }
+.pane__slab[hidden] { display: none; }
 .pane__readout {
   flex: none;
   font-size: var(--fs-xs);

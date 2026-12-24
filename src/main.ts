@@ -25,6 +25,7 @@ import { createIsosurfacePanel } from './Tools/isosurface';
 import { createPlotOverLineTool } from './Tools/plot_over_line';
 import { createAngleTool } from './Tools/angle_measure';
 import { createLightingQualityControl } from './Tools/lighting_quality';
+import { createThickSlabControl } from './Tools/thick_slab';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -254,6 +255,16 @@ function syncLightingActive(): void {
     else lightingQuality.setLightingActive(true);
 }
 syncLightingActive();
+
+// Thick-slab MPR: MIP / MinIP / Mean over a slab around each 2D slice
+createThickSlabControl(
+    {
+        thickness: byId('slab-thickness'),
+        thicknessValue: byId('slab-thickness-value'),
+        mode: byId('slab-mode'),
+    },
+    (slab) => mpr.setSlab(slab)
+);
 
 
 // Gradient Opacity Modulation Logic

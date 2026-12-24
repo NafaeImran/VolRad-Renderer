@@ -752,7 +752,7 @@ export class VolumeRenderer {
             );
         }
         if (rerender) this.render();
-    }
+        }
 
 
 }
