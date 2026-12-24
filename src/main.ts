@@ -16,7 +16,7 @@ import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_ba
 import { createSeriesPickerControl } from './Tools/series_picker';
 import { createHoverProbeControl } from './Tools/hover_probe';
 import { createSuvRangeControl } from './Tools/suv_range';
-import type { AxisView } from './Tools/orientation_cube';
+import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
 
@@ -161,9 +161,14 @@ showOrientationCheckbox.onchange = () => {
     orientationSnapEl.hidden = !showOrientationCheckbox.checked;
 };
 orientationSnapEl.addEventListener('click', (e) => {
-    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-view]');
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!btn) return;
-    renderer.setAxisView(btn.dataset.view as AxisView);
+    if (btn.dataset.view) renderer.setCameraView(btn.dataset.view as CameraView);
+    else if (btn.dataset.roll) renderer.rollCamera(Number(btn.dataset.roll));
+    else if (btn.dataset.reset !== undefined) {
+        renderer.resetCamera();
+        renderer.render();
+    }
 });
 
 

@@ -27,9 +27,9 @@ import { ctFuser } from '../Tools/ct_fuser';
 import { buildCtWindowOpacity, CT_WL_PRESETS, windowLevelRange } from '../Tools/ct_window_level';
 import { clampAlpha, computeFusionWeights } from '../Tools/fusion_blend';
 import {
-    AXIS_VIEWS,
+    CAMERA_VIEWS,
     createOrientationCube,
-    type AxisView,
+    type CameraView,
     type OrientationCube,
 } from '../Tools/orientation_cube';
 import { pickVolumeRay } from '../Tools/hover_probe';
@@ -47,6 +47,7 @@ export class VolumeRenderer {
     private croppingBox: CroppingBoxTool;
     private clippingPlane: ClippingPlaneTool;
     private cutFaceImages: vtkImageData[] = [];
+    private rollAnimation?: { total: number; applied: number; start: number };
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -262,13 +263,14 @@ export class VolumeRenderer {
     }
 
     resetCamera() {
-        this.setAxisView('-Y', false);
+        this.setCameraView('A', false);
     }
 
-    setAxisView(view: AxisView, rerender = true): void {
+    setCameraView(view: CameraView, rerender = true): void {
+        this.rollAnimation = undefined;
         const renderer = this.grw.getRenderer();
         const camera = renderer.getActiveCamera();
-        const { dir, viewUp } = AXIS_VIEWS[view];
+        const { dir, viewUp } = CAMERA_VIEWS[view];
 
         let cx = 0;
         let cy = 0;
@@ -286,6 +288,30 @@ export class VolumeRenderer {
         renderer.resetCamera();
         this.orientationCube.updateOrientation();
         if (rerender) this.render();
+    }
+
+    /** Animate a spin about the viewing direction; positive degrees turn the image clockwise on screen. */
+    rollCamera(deg: number): void {
+        const pending = this.rollAnimation ? this.rollAnimation.total - this.rollAnimation.applied : 0;
+        const anim = { total: pending + deg, applied: 0, start: performance.now() };
+        this.rollAnimation = anim;
+        const duration = 300;
+
+        const step = (now: number) => {
+            if (this.rollAnimation !== anim) return;
+            const t = Math.min(1, (now - anim.start) / duration);
+            const eased = 1 - (1 - t) ** 3;
+            const target = anim.total * eased;
+            const renderer = this.grw.getRenderer();
+            renderer.getActiveCamera().roll(-(target - anim.applied));
+            anim.applied = target;
+            renderer.resetCameraClippingRange();
+            this.orientationCube.updateOrientation();
+            this.render();
+            if (t < 1) requestAnimationFrame(step);
+            else this.rollAnimation = undefined;
+        };
+        requestAnimationFrame(step);
     }
 
     setOrientationCubeVisible(visible: boolean, rerender = true): void {
