@@ -1,5 +1,5 @@
 import './styles.css';
-import { VolumeRenderer } from './render/VolumeRenderer';
+import { RENDER_MODES, VolumeRenderer, type RenderMode } from './render/VolumeRenderer';
 import { makeTestPET } from './volume/testData';
 import {
     buildStudyFromSelection,
@@ -75,7 +75,7 @@ const suvRange = createSuvRangeControl(
     (displayRange) => {
         renderer.setPetDisplayRange(displayRange, false);
         mpr.setPetDisplayRange(displayRange);
-        rebuildOpacityEditor();
+        opacityEditor?.setRange(displayRange);
         updateScalarBar();
         renderer.render();
     }
@@ -84,20 +84,24 @@ const suvRange = createSuvRangeControl(
 
 // Renderer Logic
 const renderModeSelect = document.getElementById('mode') as HTMLSelectElement;
-for (const m of ['MIP', 'Composite'])
-    renderModeSelect.add(new Option(m, m));
+for (const [mode, { label }] of Object.entries(RENDER_MODES))
+    renderModeSelect.add(new Option(label, mode));
 renderModeSelect.value = 'Composite';
 const orthoCheckbox = document.getElementById('ortho') as HTMLInputElement;
 orthoCheckbox.onchange = () => renderer.setParallelProjection(orthoCheckbox.checked);
 
-// Whole-body MIPs read best without perspective, so switching to MIP turns orthographic on.
+// Projection modes (MIP, MinIP, Average, Additive) read best without perspective, so they turn orthographic on.
+// Shading only applies to Composite, so its switch is greyed out (but remembered) in the other modes.
 renderModeSelect.onchange = () => {
-    const mode = renderModeSelect.value as 'MIP' | 'Composite';
+    const mode = renderModeSelect.value as RenderMode;
     renderer.setRenderMode(mode, false);
-    if (mode === 'MIP' && !orthoCheckbox.checked) {
+    const projection = !RENDER_MODES[mode].shaded;
+    if (projection && !orthoCheckbox.checked) {
         orthoCheckbox.checked = true;
         renderer.setParallelProjection(true, false);
     }
+    shadingCheckbox.disabled = projection;
+    shadingCheckbox.title = projection ? `Shading does not apply in ${mode} mode` : '';
     renderer.render();
 };
 

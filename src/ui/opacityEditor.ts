@@ -5,6 +5,8 @@ import type vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/Piecewis
 
 export interface OpacityEditor {
     refresh(): void;
+    /** Re-map the edited curve onto a new scalar range, keeping the user's Gaussians. */
+    setRange(range: [number, number]): void;
     dispose(): void;
 }
 
@@ -19,7 +21,7 @@ export function createOpacityEditor(
     initialGaussian: GaussianSpec = [0.6, 0.8, 0.3, 0.0, 0.0],
     displayRange?: [number, number],
 ): OpacityEditor {
-    const effectiveRange = displayRange ?? channel.range;
+    let effectiveRange = displayRange ?? channel.range;
     const widget = vtkPiecewiseGaussianWidget.newInstance({numberOfBins: 256, size: [326, 150]});
 
     widget.updateStyle({
@@ -51,9 +53,15 @@ export function createOpacityEditor(
         refresh() {
             widget.render();
         },
+        setRange(range: [number, number]) {
+            effectiveRange = range;
+            widget.applyOpacity(otf, effectiveRange);
+            onChange();
+        },
         dispose() {
+            // No widget.delete(): it wipes the widget's state while its histogram workers may still be
+            // running, and their callback then spins forever on the emptied histogram (vtk.js 38).
             widget.unbindMouseListeners();
-            widget.delete();
             container.innerHTML = '';
         }}
 }
