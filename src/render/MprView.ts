@@ -15,6 +15,7 @@ import vtkMouseCameraTrackballZoomManipulator from '@kitware/vtk.js/Interaction/
 import { worldBounds, type VolumeGeometry, type VolumeStudy, type Vec3 } from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
 import { clampAlpha } from '../Tools/fusion_blend';
+import { CROSSHAIR_COLORS, dominantAxis } from '../Tools/crosshairs';
 
 
 export type MprOrientation = 'axial' | 'coronal' | 'sagittal';
@@ -81,6 +82,12 @@ class SliceView {
     private needsFit = true;
     private renderQueued = false;
     private hoverCallback?: (world: Vec3 | null) => void;
+    private readonly pane: HTMLElement;
+    private readonly crosshairCanvas: HTMLCanvasElement;
+    private cursorWorld: Vec3 | null = null;
+    private crosshairsEnabled = false;
+    private crosshairDrawQueued = false;
+    private clickCallback?: (world: Vec3) => void;
 
     constructor(
         orientation: MprOrientation,
@@ -98,6 +105,7 @@ class SliceView {
         this.container = container;
         this.slider = slider;
         this.readout = readout;
+        this.pane = pane;
 
         this.grw = vtkGenericRenderWindow.newInstance({ background: [0, 0, 0] });
         this.grw.setContainer(container);
@@ -163,7 +171,29 @@ class SliceView {
             this.grw.resize();
             if (this.needsFit) this.fitCamera();
             this.requestRender();
+            this.queueCrosshairDraw();
         }).observe(container);
+
+        this.crosshairCanvas = document.createElement('canvas');
+        this.crosshairCanvas.className = 'pane__crosshairs';
+        container.after(this.crosshairCanvas);
+        this.base.getActiveCamera().onModified(() => this.queueCrosshairDraw());
+
+        let downPos: { x: number; y: number } | null = null;
+        container.addEventListener('pointerdown', (e) => {
+            if (e.button === 0) downPos = { x: e.clientX, y: e.clientY };
+        });
+        container.addEventListener('pointerup', (e) => {
+            if (!this.crosshairsEnabled || !this.hasStudy || e.button !== 0 || !downPos) {
+                downPos = null;
+                return;
+            }
+            const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+            downPos = null;
+            if (dist > 4) return;
+            const world = this.clientToWorld(e.clientX, e.clientY);
+            if (world) this.clickCallback?.(world);
+        });
     }
 
     setStudy(study: VolumeStudy, ctImage: vtkImageData | undefined, petImage: vtkImageData): void {
@@ -290,6 +320,112 @@ class SliceView {
         this.hoverCallback = cb;
     }
 
+    setCrosshairsEnabled(enabled: boolean): void {
+        this.crosshairsEnabled = enabled;
+        if (!enabled) {
+            this.cursorWorld = null;
+            this.queueCrosshairDraw();
+        }
+    }
+
+    setCrosshairCursor(cursor: Vec3 | null): void {
+        this.cursorWorld = cursor;
+        this.queueCrosshairDraw();
+    }
+
+    setClickCallback(cb: (world: Vec3) => void): void {
+        this.clickCallback = cb;
+    }
+
+    navigateToWorldPos(pos: Vec3): void {
+        const axis = this.cfg.axis;
+        const idx = Math.round((pos[axis] - this.bounds[2 * axis]) / this.step);
+        this.setIndex(idx);
+    }
+
+    private worldToScreen(world: Vec3): [number, number] | null {
+        const rect = this.container.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+
+        const camera = this.base.getActiveCamera();
+        const fp = camera.getFocalPoint() as Vec3;
+        const halfH = camera.getParallelScale();
+        const halfW = halfH * (rect.width / rect.height);
+
+        const { dop, up } = this.cfg;
+        const right: Vec3 = [
+            dop[1] * up[2] - dop[2] * up[1],
+            dop[2] * up[0] - dop[0] * up[2],
+            dop[0] * up[1] - dop[1] * up[0],
+        ];
+
+        const dx = world[0] - fp[0];
+        const dy = world[1] - fp[1];
+        const dz = world[2] - fp[2];
+        const dotRight = right[0] * dx + right[1] * dy + right[2] * dz;
+        const dotUp = up[0] * dx + up[1] * dy + up[2] * dz;
+
+        return [(dotRight / halfW + 1) / 2 * rect.width, (1 - dotUp / halfH) / 2 * rect.height];
+    }
+
+    private queueCrosshairDraw(): void {
+        if (this.crosshairDrawQueued) return;
+        this.crosshairDrawQueued = true;
+        requestAnimationFrame(() => {
+            this.crosshairDrawQueued = false;
+            this.drawCrosshairsNow();
+        });
+    }
+
+    private drawCrosshairsNow(): void {
+        const canvas = this.crosshairCanvas;
+        const rect = this.container.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const w = rect.width;
+        const h = rect.height;
+
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
+
+        if (!this.crosshairsEnabled || !this.cursorWorld || !this.hasStudy) return;
+
+        const pos = this.worldToScreen(this.cursorWorld);
+        if (!pos) return;
+
+        const [sx, sy] = pos;
+        const { dop, up } = this.cfg;
+        const right: Vec3 = [
+            dop[1] * up[2] - dop[2] * up[1],
+            dop[2] * up[0] - dop[0] * up[2],
+            dop[0] * up[1] - dop[1] * up[0],
+        ];
+        const gap = 10;
+
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = CROSSHAIR_COLORS[dominantAxis(right)];
+        ctx.beginPath();
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, sy - gap);
+        ctx.moveTo(sx, sy + gap);
+        ctx.lineTo(sx, h);
+        ctx.stroke();
+
+        ctx.strokeStyle = CROSSHAIR_COLORS[dominantAxis(up)];
+        ctx.beginPath();
+        ctx.moveTo(0, sy);
+        ctx.lineTo(sx - gap, sy);
+        ctx.moveTo(sx + gap, sy);
+        ctx.lineTo(w, sy);
+        ctx.stroke();
+    }
+
     //convert mouse client coordinates to exact world mm on the current parallel-projected slice
     private clientToWorld(clientX: number, clientY: number): Vec3 | null {
         const rect = this.container.getBoundingClientRect();
@@ -347,6 +483,9 @@ export class MprViews {
     private study?: VolumeStudy;
     private petDisplayRange?: [number, number];
     private fusion: MprFusionState = { alpha: 0.5, petVisible: true, ctVisible: true };
+    private cursorWorldPos: Vec3 | null = null;
+    private crosshairsEnabled = false;
+    private navigateCallback?: (world: Vec3) => void;
 
     constructor(
         panes: Record<MprOrientation, MprPaneElements>,
@@ -368,6 +507,18 @@ export class MprViews {
                 )
         );
 
+        for (const v of this.views) {
+            v.setClickCallback((world) => {
+                if (!this.crosshairsEnabled) return;
+                this.cursorWorldPos = world;
+                for (const view of this.views) {
+                    view.navigateToWorldPos(world);
+                    view.setCrosshairCursor(world);
+                }
+                this.navigateCallback?.(world);
+            });
+        }
+
         // Redraw whenever the shared colour maps change (colour map pickers, CT window/level).
         ctColor.onModified(() => this.render());
         petColor.onModified(() => this.render());
@@ -375,6 +526,8 @@ export class MprViews {
 
     setStudy(study: VolumeStudy): void {
         this.study = study;
+        this.cursorWorldPos = null;
+        for (const v of this.views) v.setCrosshairCursor(null);
         this.ctImage?.delete();
         this.petImage?.delete();
         this.petImage = toImageData(study.pet);
@@ -410,6 +563,16 @@ export class MprViews {
 
     onHover(cb: (world: Vec3 | null) => void): void {
         for (const v of this.views) v.setHoverCallback(cb);
+    }
+
+    onNavigate(cb: (world: Vec3) => void): void {
+        this.navigateCallback = cb;
+    }
+
+    setCrosshairsEnabled(enabled: boolean): void {
+        this.crosshairsEnabled = enabled;
+        for (const v of this.views) v.setCrosshairsEnabled(enabled);
+        if (!enabled) this.cursorWorldPos = null;
     }
 
     /**
