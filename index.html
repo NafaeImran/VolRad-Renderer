@@ -284,6 +284,35 @@
 
           <div class="card">
             <div class="card__head">
+              <h2 class="card__title">PET Color Map Editor</h2>
+              <p class="card__sub">drag or dbl-click stops</p>
+            </div>
+
+            <div id="cmap-bar" class="cmap-bar"></div>
+
+            <div class="cmap-actions">
+              <label class="cmap-color-pick">
+                <span id="cmap-stop-label">Stop</span>
+                <input type="color" id="cmap-stop-color" class="cmap-color-input" />
+              </label>
+              <button type="button" id="cmap-add-stop" class="btn btn--tonal btn--sm">+ Stop</button>
+              <button type="button" id="cmap-del-stop" class="btn btn--tonal btn--sm">Delete</button>
+              <button type="button" id="cmap-reset" class="btn btn--tonal btn--sm">Reset</button>
+            </div>
+
+            <div class="field field--inline">
+              <label for="cmap-invert">Invert colour map</label>
+              <input type="checkbox" id="cmap-invert" class="switch" />
+            </div>
+
+            <div class="field field--inline">
+              <label for="cmap-log">Logarithmic scale</label>
+              <input type="checkbox" id="cmap-log" class="switch" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
               <h2 class="card__title">PET Opacity</h2>
               <p class="card__sub">drag to edit</p>
             </div>

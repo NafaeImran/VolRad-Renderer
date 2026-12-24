@@ -8,6 +8,13 @@ export interface ColorPoint {
     x: number, r: number, g: number, b: number;
 }
 
+export interface ColorStop {
+    t: number;
+    r: number;
+    g: number;
+    b: number;
+}
+
 export interface OpacityPoint {
     x: number, a: number;
 }
@@ -15,41 +22,80 @@ export interface OpacityPoint {
 
 export interface ColorMap {
     name: string;
+    stops: ColorStop[];
     build: (range: [number, number]) => ColorPoint[];
 }
 
+function makeColorMap(name: string, stops: ColorStop[]): ColorMap {
+    return {
+        name,
+        stops,
+        build: (range) => stops.map((s) => ({ x: at(range, s.t), r: s.r, g: s.g, b: s.b })),
+    };
+}
 
-export const COLOR_MAPS: ColorMap[] = [ 
-    {
-        name: 'Hot Iron',
-        build: (range) => [
-            {x: at(range, 0.0), r: 0, g: 0, b: 0},
-            {x: at(range, 0.25), r: 0.6, g: 0, b: 0},
-            {x: at(range, 0.5), r: 1, g: 0.5, b: 0},
-            {x: at(range, 0.75), r: 1, g: 0.85, b: 0.2},
-            {x: at(range, 1.0), r: 1, g: 1, b: 1},
-        ]
-    },
-    {
-        name: 'GrayScale',
-        build: (range) => [
-            {x: at(range, 0.0), r: 0, g: 0, b: 0},
-            {x: at(range, 1.0), r: 1, g: 1, b: 1},
-        ]
-    },
-    {
-        name: 'Rainbow',
-        build: (range) => [
-            {x: at(range, 0.0), r: 0, g: 0, b: 1},
-            {x: at(range, 0.2), r: 0, g: 1, b: 1},
-            {x: at(range, 0.4), r: 0, g: 1, b: 0},
-            {x: at(range, 0.6), r: 1, g: 1, b: 0},
-            {x: at(range, 0.8), r: 1, g: 0, b: 0},
-            {x: at(range, 1.0), r: 1, g: 0, b: 1},
-        ]
-    }
-
-]
+export const COLOR_MAPS: ColorMap[] = [
+    makeColorMap('Hot Iron', [
+        { t: 0.0,  r: 0,   g: 0,    b: 0 },
+        { t: 0.25, r: 0.6, g: 0,    b: 0 },
+        { t: 0.5,  r: 1,   g: 0.5,  b: 0 },
+        { t: 0.75, r: 1,   g: 0.85, b: 0.2 },
+        { t: 1.0,  r: 1,   g: 1,    b: 1 },
+    ]),
+    makeColorMap('GrayScale', [
+        { t: 0.0, r: 0, g: 0, b: 0 },
+        { t: 1.0, r: 1, g: 1, b: 1 },
+    ]),
+    makeColorMap('Inverted Grayscale', [
+        { t: 0.0, r: 1, g: 1, b: 1 },
+        { t: 1.0, r: 0, g: 0, b: 0 },
+    ]),
+    makeColorMap('Rainbow', [
+        { t: 0.0, r: 0, g: 0, b: 1 },
+        { t: 0.2, r: 0, g: 1, b: 1 },
+        { t: 0.4, r: 0, g: 1, b: 0 },
+        { t: 0.6, r: 1, g: 1, b: 0 },
+        { t: 0.8, r: 1, g: 0, b: 0 },
+        { t: 1.0, r: 1, g: 0, b: 1 },
+    ]),
+    makeColorMap('Viridis', [
+        { t: 0.0,  r: 0.267, g: 0.005, b: 0.329 },
+        { t: 0.25, r: 0.230, g: 0.322, b: 0.546 },
+        { t: 0.5,  r: 0.128, g: 0.567, b: 0.551 },
+        { t: 0.75, r: 0.369, g: 0.789, b: 0.383 },
+        { t: 1.0,  r: 0.993, g: 0.906, b: 0.144 },
+    ]),
+    makeColorMap('Plasma', [
+        { t: 0.0,  r: 0.050, g: 0.030, b: 0.528 },
+        { t: 0.25, r: 0.494, g: 0.012, b: 0.658 },
+        { t: 0.5,  r: 0.798, g: 0.280, b: 0.470 },
+        { t: 0.75, r: 0.973, g: 0.580, b: 0.254 },
+        { t: 1.0,  r: 0.940, g: 0.975, b: 0.131 },
+    ]),
+    makeColorMap('Inferno', [
+        { t: 0.0,  r: 0.001, g: 0.000, b: 0.014 },
+        { t: 0.25, r: 0.341, g: 0.062, b: 0.429 },
+        { t: 0.5,  r: 0.735, g: 0.216, b: 0.330 },
+        { t: 0.75, r: 0.978, g: 0.558, b: 0.035 },
+        { t: 1.0,  r: 0.988, g: 0.998, b: 0.645 },
+    ]),
+    makeColorMap('NIH / PET-20', [
+        { t: 0.0,  r: 0.0,  g: 0.0,  b: 0.0 },
+        { t: 0.15, r: 0.12, g: 0.0,  b: 0.55 },
+        { t: 0.32, r: 0.0,  g: 0.55, b: 0.95 },
+        { t: 0.5,  r: 0.0,  g: 0.82, b: 0.25 },
+        { t: 0.68, r: 0.95, g: 0.90, b: 0.0 },
+        { t: 0.84, r: 1.0,  g: 0.35, b: 0.0 },
+        { t: 1.0,  r: 1.0,  g: 1.0,  b: 1.0 },
+    ]),
+    makeColorMap('Cool-to-Warm', [
+        { t: 0.0,  r: 0.230, g: 0.299, b: 0.754 },
+        { t: 0.25, r: 0.553, g: 0.690, b: 0.996 },
+        { t: 0.5,  r: 0.865, g: 0.865, b: 0.865 },
+        { t: 0.75, r: 0.957, g: 0.600, b: 0.478 },
+        { t: 1.0,  r: 0.706, g: 0.016, b: 0.150 },
+    ]),
+];
     
 
 const at = (range: [number, number], t: number) => range[0] + (t * (range[1] - range[0]));

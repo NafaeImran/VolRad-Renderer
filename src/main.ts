@@ -19,6 +19,7 @@ import { createDistanceRulerTool } from './Tools/distance_ruler';
 import { createSuvRangeControl } from './Tools/suv_range';
 import { createSuvThresholdControl } from './Tools/suv_threshold';
 import { createVoiTool } from './Tools/voi_stats';
+import { createColorMapEditorControl } from './Tools/colormap_editor';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -58,7 +59,37 @@ const colorMapSelect = document.getElementById('colormap') as HTMLSelectElement;
 for (const c of COLOR_MAPS)
     colorMapSelect.add(new Option(c.name, c.name));
 colorMapSelect.value = COLOR_MAPS[0].name;
-colorMapSelect.onchange = () => {renderer.setColorMap(colorMapSelect.value); opacityEditor?.refresh(); updateScalarBar(); renderer.render();};
+
+const cmapBarEl = document.getElementById('cmap-bar')!;
+const cmapStopColorInput = document.getElementById('cmap-stop-color') as HTMLInputElement;
+const cmapStopLabelEl = document.getElementById('cmap-stop-label')!;
+const cmapAddStopBtn = document.getElementById('cmap-add-stop') as HTMLButtonElement;
+const cmapDelStopBtn = document.getElementById('cmap-del-stop') as HTMLButtonElement;
+const cmapResetBtn = document.getElementById('cmap-reset') as HTMLButtonElement;
+const cmapInvertCheckbox = document.getElementById('cmap-invert') as HTMLInputElement;
+const cmapLogCheckbox = document.getElementById('cmap-log') as HTMLInputElement;
+
+function applyPetColorMap(rerender = true): void {
+    const range = renderer.getPetDisplayRange();
+    renderer.setPetColorPoints(colorMapEditor.buildPoints(range), false);
+    opacityEditor?.refresh();
+    updateScalarBar();
+    if (rerender) renderer.render();
+}
+
+const colorMapEditor = createColorMapEditorControl(
+    cmapBarEl,
+    cmapStopColorInput,
+    cmapStopLabelEl,
+    cmapAddStopBtn,
+    cmapDelStopBtn,
+    cmapResetBtn,
+    cmapInvertCheckbox,
+    cmapLogCheckbox,
+    () => applyPetColorMap(true)
+);
+
+colorMapSelect.onchange = () => colorMapEditor.loadPreset(colorMapSelect.value);
 
 const ctColorMapSelect = document.getElementById('ct-colormap') as HTMLSelectElement;
 for (const c of CT_COLOR_MAPS)
@@ -77,6 +108,9 @@ const suvRange = createSuvRangeControl(
     suvMaxInput,
     (displayRange) => {
         renderer.setPetDisplayRange(displayRange, false);
+        renderer.setPetColorPoints(colorMapEditor.buildPoints(displayRange), false);
+        const study = renderer.getStudy();
+        if (study) colorMapEditor.setRange(displayRange, study.pet.units);
         mpr.setPetDisplayRange(displayRange);
         rebuildOpacityEditor();
         updateScalarBar();
@@ -415,8 +449,8 @@ function describeStudy(study: VolumeStudy): string {
 function showStudy(study: VolumeStudy): void {
     renderer.setStudy(study);
 
-    // setStudy resets to the default colour map; keep the user's choice.
-    renderer.setColorMap(colorMapSelect.value);
+    // setStudy resets to the default colour map; keep the user's editor stops/invert/log.
+    renderer.setPetColorPoints(colorMapEditor.buildPoints(renderer.getPetDisplayRange()), false);
 
     const ctAvailable = hasCT(study);
     ctColorMapSelect.disabled = !ctAvailable;
@@ -435,6 +469,7 @@ function showStudy(study: VolumeStudy): void {
     renderer.setFusionAlpha(fusionBlend.getAlpha(), false);
 
     suvRange.setVolumeBounds(study.pet.range);
+    colorMapEditor.setRange(renderer.getPetDisplayRange(), study.pet.units);
     rebuildOpacityEditor();
 
     ctOpacityEditor?.dispose();
