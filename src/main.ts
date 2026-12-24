@@ -21,6 +21,7 @@ import { createSuvThresholdControl } from './Tools/suv_threshold';
 import { createVoiTool } from './Tools/voi_stats';
 import { createGradientOpacityControl } from './Tools/gradient_opacity';
 import { createColorMapEditorControl } from './Tools/colormap_editor';
+import { createIsosurfacePanel } from './Tools/isosurface';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -359,6 +360,20 @@ const voiTool = createVoiTool(
     voiHintEl
 );
 
+// Isosurfaces: marching-cubes shells on the PET or CT channel
+const isosurfacePanel = createIsosurfacePanel(
+    {
+        channelSelect: document.getElementById('iso-channel') as HTMLSelectElement,
+        valueInput: document.getElementById('iso-value') as HTMLInputElement,
+        valueLabel: document.getElementById('iso-value-label') as HTMLElement,
+        addButton: document.getElementById('iso-add') as HTMLButtonElement,
+        clearButton: document.getElementById('iso-clear') as HTMLButtonElement,
+        statusEl: document.getElementById('iso-status') as HTMLElement,
+        listEl: document.getElementById('iso-list') as HTMLElement,
+    },
+    renderer.getIsosurfaces()
+);
+
 //keep Ruler mode and VOI mode mutually exclusive so clicks never collide
 rulerActiveCheckbox.onchange = () => {
     if (rulerActiveCheckbox.checked && voiActiveCheckbox.checked) {
@@ -490,6 +505,7 @@ function describeStudy(study: VolumeStudy): string {
 function showStudy(study: VolumeStudy): void {
     renderer.setStudy(study);
     syncAirThresholdInput();
+    isosurfacePanel.refresh();
 
     // setStudy resets to the default colour map; keep the user's editor stops/invert/log.
     renderer.setPetColorPoints(colorMapEditor.buildPoints(renderer.getPetDisplayRange()), false);

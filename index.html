@@ -238,6 +238,31 @@
 
           <div class="card">
             <div class="card__head">
+              <h2 class="card__title">Isosurfaces</h2>
+              <p class="card__sub">Marching cubes</p>
+            </div>
+
+            <div class="field">
+              <label for="iso-channel">Channel</label>
+              <select id="iso-channel" class="select"></select>
+            </div>
+
+            <div class="field">
+              <label for="iso-value" id="iso-value-label">Iso-value</label>
+              <input type="number" id="iso-value" class="input" step="0.1" />
+            </div>
+
+            <div class="field btn-row">
+              <button id="iso-add" class="btn btn--tonal" type="button">Add surface</button>
+              <button id="iso-clear" class="btn btn--tonal" type="button" disabled>Clear all</button>
+            </div>
+
+            <p id="iso-status" class="ruler-hint" aria-live="polite"></p>
+            <div id="iso-list" class="ruler-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
               <h2 class="card__title">PET SUV Range</h2>
               <p class="card__sub">display clamp</p>
             </div>

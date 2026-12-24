@@ -37,6 +37,7 @@ import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
 import type { RulerViewport } from '../Tools/distance_ruler';
 import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
 import { buildThresholdOpacity } from '../Tools/suv_threshold';
+import { createIsosurfaceTool, type IsosurfaceTool } from '../Tools/isosurface';
 import {
     applyGradientOpacity,
     DEFAULT_GRADIENT_OPACITY,
@@ -143,6 +144,7 @@ export class VolumeRenderer {
     private orientationCube: OrientationCube;
     private croppingBox: CroppingBoxTool;
     private clippingPlane: ClippingPlaneTool;
+    private isosurfaces: IsosurfaceTool;
     private cutFaceImages: vtkImageData[] = [];
     private rollAnimation?: { total: number; applied: number; start: number };
     private renderMode: RenderMode = 'Composite';
@@ -211,6 +213,7 @@ export class VolumeRenderer {
             this.mapper,
             () => this.render()
         );
+        this.isosurfaces = createIsosurfaceTool(this.grw.getRenderer(), () => this.render());
 
         //ray-probe the 3D volume on mouse hover (skip while dragging camera)
         container.addEventListener('pointermove', (e) => {
@@ -234,6 +237,7 @@ export class VolumeRenderer {
         this.imageData = newImage;
         this.croppingBox.setImage(newImage);
         this.clippingPlane.setImage(newImage);
+        this.isosurfaces.setStudy(study);
 
         const minSpacing = Math.min(...study.pet.geometry.spacing);
 
@@ -510,6 +514,10 @@ export class VolumeRenderer {
 
     snapClipPlane(axis: SnapAxis): void {
         this.clippingPlane.snapToAxis(axis);
+    }
+
+    getIsosurfaces(): IsosurfaceTool {
+        return this.isosurfaces;
     }
 
     resetClipPlane(): void {
