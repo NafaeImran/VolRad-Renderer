@@ -19,9 +19,9 @@ import {
     CT_COLOR_MAPS,
     defaultOpacity,
     defaultCtColor,
-    defaultCtOpacity,
     applyColor,
     applyOpacity,
+    type ColorPoint,
 } from './transferFunctions';
 import { ctFuser } from '../Tools/ct_fuser';
 import { buildCtWindowOpacity, CT_WL_PRESETS, windowLevelRange } from '../Tools/ct_window_level';
@@ -34,7 +34,14 @@ import {
 } from '../Tools/orientation_cube';
 import { pickVolumeRay } from '../Tools/hover_probe';
 import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
+import type { RulerViewport } from '../Tools/distance_ruler';
 import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
+import { buildThresholdOpacity } from '../Tools/suv_threshold';
+import {
+    applyGradientOpacity,
+    DEFAULT_GRADIENT_OPACITY,
+    type GradientOpacityState,
+} from '../Tools/gradient_opacity';
 
 
 export type RenderMode = 'Composite' | 'MIP' | 'MinIP' | 'Average' | 'Additive';
@@ -156,6 +163,7 @@ export class VolumeRenderer {
     private petVisible = true;
     private ctVisible = true;
     private fusionAlpha = 0.5;
+    private gradientOpacity: GradientOpacityState = { ...DEFAULT_GRADIENT_OPACITY };
     private hoverCallback?: (world: Vec3 | null) => void;
 
     constructor(container: HTMLElement) { 
@@ -276,6 +284,13 @@ export class VolumeRenderer {
         applyOpacity(defaultOpacity([low, high]), this.opacityTransferFunction);
         this.setAirThreshold(low + DEFAULT_AIR_FRACTION * (high - low), false);
         this.updateComponentWeights();
+        applyGradientOpacity(
+            prop,
+            this.fused,
+            study.pet.range,
+            study.ct?.range,
+            this.gradientOpacity
+        );
         this.resetCamera();
     }
 
@@ -505,6 +520,42 @@ export class VolumeRenderer {
         this.hoverCallback = cb;
     }
 
+    getRulerViewport(): RulerViewport {
+        return {
+            id: '3d',
+            label: '3D',
+            container: this.container,
+            clientToWorld: (x, y) => this.pickWorldAtClient(x, y),
+            worldToLocal: (w) => this.worldToLocal(w),
+            onViewChange: (cb) => {
+                const camSub = this.grw.getRenderer().getActiveCamera().onModified(cb);
+                const ro = new ResizeObserver(cb);
+                ro.observe(this.container);
+                return () => {
+                    camSub?.unsubscribe();
+                    ro.disconnect();
+                };
+            },
+        };
+    }
+
+    private worldToLocal(world: Vec3): [number, number] | null {
+        const rect = this.container.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+
+        const apiRW = this.grw.getApiSpecificRenderWindow();
+        if (!('worldToDisplay' in apiRW)) return null;
+
+        const [fbW, fbH] = apiRW.getSize();
+        if (fbW <= 0 || fbH <= 0) return null;
+
+        const renderer = this.grw.getRenderer();
+        const [dx, dy, dz] = apiRW.worldToDisplay(world[0], world[1], world[2], renderer);
+        if (dz < 0 || dz > 1) return null;
+
+        return [(dx / fbW) * rect.width, (1 - dy / fbH) * rect.height];
+    }
+
     private pickWorldAtClient(clientX: number, clientY: number): Vec3 | null {
         if (!this.study) return null;
         const rect = this.container.getBoundingClientRect();
@@ -528,6 +579,13 @@ export class VolumeRenderer {
         this.grw.getRenderWindow().render();
     }
 
+    //apply a hard SUV cutoff mask to the PET opacity transfer function
+    setPetThreshold(cutoff: number | null, rerender = true): void {
+        if (!this.study || cutoff === null) return;
+        applyOpacity(buildThresholdOpacity(this.study.pet.range, cutoff), this.opacityTransferFunction);
+        if (rerender) this.render();
+    }
+
     applyPreset(name: string, rerender = true): void {
         const cmap = COLOR_MAPS.find((p) => p.name === name);
         if (cmap) {
@@ -545,6 +603,12 @@ export class VolumeRenderer {
         if (cmap) {
             applyColor(cmap.build(this.study?.pet.range || [0, 1]), this.colorTransferFunction!);
         }
+    }
+
+    //apply custom RGB stops (from the full color map editor) to the PET transfer function
+    setPetColorPoints(points: ColorPoint[], rerender = false): void {
+        applyColor(points, this.colorTransferFunction);
+        if (rerender) this.render();
     }
 
     setCtColorMap(name: string, rerender = false): void {
@@ -595,6 +659,20 @@ export class VolumeRenderer {
 
     private applyShading(): void {
         this.volume.getProperty().setShade(this.shadingRequested && RENDER_MODES[this.renderMode].shaded);
+    }
+
+    setGradientOpacity(state: GradientOpacityState, rerender = true): void {
+        this.gradientOpacity = { ...state };
+        if (this.study) {
+            applyGradientOpacity(
+                this.volume.getProperty(),
+                this.fused,
+                this.study.pet.range,
+                this.study.ct?.range,
+                this.gradientOpacity
+            );
+        }
+        if (rerender) this.render();
     }
 
 

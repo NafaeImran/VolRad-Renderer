@@ -40,7 +40,7 @@
 html, body { height: 100%; }
 body {
   margin: 0;
-  font-family: var(--font);
+  font-family: var(--font), sans-serif;
   font-size: var(--fs-sm);
   line-height: 1.43;
   color: var(--text);
@@ -393,6 +393,231 @@ button { cursor: pointer; }
   text-overflow: ellipsis;
 }
 .probe-readout[hidden] { display: none; }
+
+/* ---------- Distance ruler overlay & measurement list ---------- */
+.ruler-active { cursor: crosshair !important; }
+.ruler-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+.ruler-item--dim { opacity: 0.3; }
+.ruler-line__halo {
+  stroke: rgba(0, 0, 0, 0.75);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.ruler-line {
+  stroke: var(--pet);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.ruler-item--draft .ruler-line { stroke-dasharray: 5 4; }
+.ruler-handle {
+  fill: #ffffff;
+  stroke: var(--pet);
+  stroke-width: 2;
+}
+.ruler-label__bg {
+  fill: rgba(15, 15, 15, 0.85);
+}
+.ruler-label__text {
+  fill: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font), sans-serif;
+}
+.ruler-hint {
+  margin: 0 0 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.ruler-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.ruler-list__empty {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.ruler-list__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.ruler-list__del {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1;
+}
+.ruler-list__del:hover { background: var(--surface-2); color: var(--text); }
+
+/* ---------- SUV threshold stats readout ---------- */
+.threshold-stats {
+  margin: 4px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 3D VOI overlay & SUV statistics table ---------- */
+.voi-active { cursor: crosshair !important; }
+.voi-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+.voi-outline {
+  fill: rgba(6, 95, 212, 0.08);
+  stroke: #065fd4;
+  stroke-width: 1.5;
+}
+.voi-outline--selected {
+  fill: rgba(242, 140, 40, 0.12);
+  stroke: var(--pet);
+  stroke-width: 2;
+}
+.voi-handle {
+  fill: #ffffff;
+  stroke: var(--pet);
+  stroke-width: 2;
+}
+.voi-label {
+  fill: var(--pet);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font), sans-serif;
+  paint-order: stroke;
+  stroke: rgba(0, 0, 0, 0.8);
+  stroke-width: 3px;
+}
+.voi-list__item--selected { border-color: var(--pet); }
+.voi-list__select {
+  flex: 1;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+.voi-stats {
+  margin: 6px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.voi-stats:empty { display: none; }
+.voi-stats__head {
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+.voi-stats__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-2);
+}
+.voi-stats__row strong { color: var(--text); font-weight: 600; }
+
+/* ---------- Full color map editor ---------- */
+.cmap-bar {
+  position: relative;
+  margin: 8px 0 12px;
+  padding-bottom: 10px;
+}
+.cmap-bar__canvas {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  cursor: crosshair;
+}
+.cmap-bar__track {
+  position: relative;
+  height: 16px;
+  margin-top: -6px;
+}
+.cmap-bar__ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.cmap-stop {
+  position: absolute;
+  top: 0;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1.5px var(--text);
+  transform: translateX(-50%);
+  cursor: grab;
+}
+.cmap-stop:active { cursor: grabbing; }
+.cmap-stop--selected {
+  box-shadow: 0 0 0 2px var(--pet);
+  z-index: 2;
+}
+.cmap-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.cmap-color-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  margin-right: auto;
+}
+.cmap-color-input {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.btn--sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--fs-xs);
+}
 
 /* ---------- Toggle switch (styled checkbox) ---------- */
 .switch {

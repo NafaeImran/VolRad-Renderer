@@ -15,7 +15,12 @@ import { MprViews, type MprOrientation, type MprPaneElements } from './render/Mp
 import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_bar';
 import { createSeriesPickerControl } from './Tools/series_picker';
 import { createHoverProbeControl } from './Tools/hover_probe';
+import { createDistanceRulerTool } from './Tools/distance_ruler';
 import { createSuvRangeControl } from './Tools/suv_range';
+import { createSuvThresholdControl } from './Tools/suv_threshold';
+import { createVoiTool } from './Tools/voi_stats';
+import { createGradientOpacityControl } from './Tools/gradient_opacity';
+import { createColorMapEditorControl } from './Tools/colormap_editor';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -55,7 +60,37 @@ const colorMapSelect = document.getElementById('colormap') as HTMLSelectElement;
 for (const c of COLOR_MAPS)
     colorMapSelect.add(new Option(c.name, c.name));
 colorMapSelect.value = COLOR_MAPS[0].name;
-colorMapSelect.onchange = () => {renderer.setColorMap(colorMapSelect.value); opacityEditor?.refresh(); updateScalarBar(); renderer.render();};
+
+const cmapBarEl = document.getElementById('cmap-bar')!;
+const cmapStopColorInput = document.getElementById('cmap-stop-color') as HTMLInputElement;
+const cmapStopLabelEl = document.getElementById('cmap-stop-label')!;
+const cmapAddStopBtn = document.getElementById('cmap-add-stop') as HTMLButtonElement;
+const cmapDelStopBtn = document.getElementById('cmap-del-stop') as HTMLButtonElement;
+const cmapResetBtn = document.getElementById('cmap-reset') as HTMLButtonElement;
+const cmapInvertCheckbox = document.getElementById('cmap-invert') as HTMLInputElement;
+const cmapLogCheckbox = document.getElementById('cmap-log') as HTMLInputElement;
+
+function applyPetColorMap(rerender = true): void {
+    const range = renderer.getPetDisplayRange();
+    renderer.setPetColorPoints(colorMapEditor.buildPoints(range), false);
+    opacityEditor?.refresh();
+    updateScalarBar();
+    if (rerender) renderer.render();
+}
+
+const colorMapEditor = createColorMapEditorControl(
+    cmapBarEl,
+    cmapStopColorInput,
+    cmapStopLabelEl,
+    cmapAddStopBtn,
+    cmapDelStopBtn,
+    cmapResetBtn,
+    cmapInvertCheckbox,
+    cmapLogCheckbox,
+    () => applyPetColorMap(true)
+);
+
+colorMapSelect.onchange = () => colorMapEditor.loadPreset(colorMapSelect.value);
 
 const ctColorMapSelect = document.getElementById('ct-colormap') as HTMLSelectElement;
 for (const c of CT_COLOR_MAPS)
@@ -74,6 +109,9 @@ const suvRange = createSuvRangeControl(
     suvMaxInput,
     (displayRange) => {
         renderer.setPetDisplayRange(displayRange, false);
+        renderer.setPetColorPoints(colorMapEditor.buildPoints(displayRange), false);
+        const study = renderer.getStudy();
+        if (study) colorMapEditor.setRange(displayRange, study.pet.units);
         mpr.setPetDisplayRange(displayRange);
         opacityEditor?.setRange(displayRange);
         updateScalarBar();
@@ -178,6 +216,28 @@ renderer.setShading(shadingCheckbox.checked, false);
 shadingCheckbox.onchange = () => {renderer.setShading(shadingCheckbox.checked); renderer.render();};
 
 
+// Gradient Opacity Modulation Logic
+const gradOpEnabled = document.getElementById('grad-op-enabled') as HTMLInputElement;
+const gradOpTarget = document.getElementById('grad-op-target') as HTMLSelectElement;
+const gradOpMin = document.getElementById('grad-op-min') as HTMLInputElement;
+const gradOpMax = document.getElementById('grad-op-max') as HTMLInputElement;
+const gradOpMinAlpha = document.getElementById('grad-op-min-alpha') as HTMLInputElement;
+const gradOpMinValue = document.getElementById('grad-op-min-value') as HTMLSpanElement;
+const gradOpMaxValue = document.getElementById('grad-op-max-value') as HTMLSpanElement;
+const gradOpMinAlphaValue = document.getElementById('grad-op-min-alpha-value') as HTMLSpanElement;
+const gradientOpacity = createGradientOpacityControl(
+    gradOpEnabled,
+    gradOpTarget,
+    gradOpMin,
+    gradOpMax,
+    gradOpMinAlpha,
+    gradOpMinValue,
+    gradOpMaxValue,
+    gradOpMinAlphaValue,
+    (state) => renderer.setGradientOpacity(state)
+);
+
+
 // Color Legend Logic
 const showLegendCheckbox = document.getElementById('show-legend') as HTMLInputElement;
 showLegendCheckbox.onchange = () => scalarBar.setVisible(showLegendCheckbox.checked);
@@ -265,6 +325,79 @@ cropEnabledCheckbox.onchange = () => {
 };
 cropHandlesCheckbox.onchange = () => renderer.setCropHandlesVisible(cropHandlesCheckbox.checked);
 cropResetButton.onclick = () => renderer.resetCrop();
+
+
+// 2D / 3D Distance Ruler Logic
+const rulerActiveCheckbox = document.getElementById('ruler-active') as HTMLInputElement;
+const rulerListEl = document.getElementById('ruler-list')!;
+const rulerClearButton = document.getElementById('ruler-clear') as HTMLButtonElement;
+const rulerHintEl = document.getElementById('ruler-hint')!;
+const distanceRuler = createDistanceRulerTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    rulerListEl,
+    rulerClearButton,
+    rulerHintEl
+);
+
+// 3D VOI SUV Statistics Logic
+const voiActiveCheckbox = document.getElementById('voi-active') as HTMLInputElement;
+const voiShapeSelect = document.getElementById('voi-shape') as HTMLSelectElement;
+const voiRadiusSlider = document.getElementById('voi-radius') as HTMLInputElement;
+const voiRadiusValue = document.getElementById('voi-radius-value') as HTMLSpanElement;
+const voiListEl = document.getElementById('voi-list')!;
+const voiStatsEl = document.getElementById('voi-stats')!;
+const voiClearButton = document.getElementById('voi-clear') as HTMLButtonElement;
+const voiHintEl = document.getElementById('voi-hint')!;
+const voiTool = createVoiTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    voiShapeSelect,
+    voiRadiusSlider,
+    voiRadiusValue,
+    voiListEl,
+    voiStatsEl,
+    voiClearButton,
+    voiHintEl
+);
+
+//keep Ruler mode and VOI mode mutually exclusive so clicks never collide
+rulerActiveCheckbox.onchange = () => {
+    if (rulerActiveCheckbox.checked && voiActiveCheckbox.checked) {
+        voiActiveCheckbox.checked = false;
+        voiTool.setActive(false);
+    }
+    distanceRuler.setActive(rulerActiveCheckbox.checked);
+};
+voiActiveCheckbox.onchange = () => {
+    if (voiActiveCheckbox.checked && rulerActiveCheckbox.checked) {
+        rulerActiveCheckbox.checked = false;
+        distanceRuler.setActive(false);
+    }
+    voiTool.setActive(voiActiveCheckbox.checked);
+};
+
+
+// SUV Thresholding / Hotspot Isolation Logic
+const thresholdEnabledCheckbox = document.getElementById('threshold-enabled') as HTMLInputElement;
+const thresholdModeSelect = document.getElementById('threshold-mode') as HTMLSelectElement;
+const thresholdValueSlider = document.getElementById('threshold-value') as HTMLInputElement;
+const thresholdReadoutEl = document.getElementById('threshold-readout') as HTMLSpanElement;
+const thresholdStatsEl = document.getElementById('threshold-stats') as HTMLParagraphElement;
+const suvThreshold = createSuvThresholdControl(
+    thresholdEnabledCheckbox,
+    thresholdModeSelect,
+    thresholdValueSlider,
+    thresholdReadoutEl,
+    thresholdStatsEl,
+    (cutoff) => {
+        mpr.setPetThreshold(cutoff);
+        if (cutoff !== null) {
+            renderer.setPetThreshold(cutoff);
+        } else {
+            rebuildOpacityEditor();
+            renderer.render();
+        }
+    }
+);
 
 
 // Study display: shared by the test volume and real DICOM data
@@ -358,13 +491,14 @@ function showStudy(study: VolumeStudy): void {
     renderer.setStudy(study);
     syncAirThresholdInput();
 
-    // setStudy resets to the default colour map; keep the user's choice.
-    renderer.setColorMap(colorMapSelect.value);
+    // setStudy resets to the default colour map; keep the user's editor stops/invert/log.
+    renderer.setPetColorPoints(colorMapEditor.buildPoints(renderer.getPetDisplayRange()), false);
 
     const ctAvailable = hasCT(study);
     ctColorMapSelect.disabled = !ctAvailable;
     ctWlCardEl.hidden = !ctAvailable;
     ctWindowLevel.setEnabled(ctAvailable);
+    gradientOpacity.setCtAvailable(ctAvailable);
     if (ctAvailable) {
         renderer.setCtColorMap(ctColorMapSelect.value);
         renderer.setCtWindowLevel(ctWindowLevel.getWindow(), ctWindowLevel.getLevel(), false);
@@ -378,6 +512,7 @@ function showStudy(study: VolumeStudy): void {
     renderer.setFusionAlpha(fusionBlend.getAlpha(), false);
 
     suvRange.setVolumeBounds(study.pet.range);
+    colorMapEditor.setRange(renderer.getPetDisplayRange(), study.pet.units);
     rebuildOpacityEditor();
 
     ctOpacityEditor?.dispose();
@@ -403,8 +538,15 @@ function showStudy(study: VolumeStudy): void {
     mpr.setStudy(study);
     mpr.setFusion({ alpha: fusionBlend.getAlpha(), petVisible: true, ctVisible: ctAvailable });
 
+    suvThreshold.setChannel(study.pet);
+    const activeCutoff = suvThreshold.getCutoff();
+    mpr.setPetThreshold(activeCutoff);
+    if (activeCutoff !== null) renderer.setPetThreshold(activeCutoff, false);
+
     infoEl.textContent = describeStudy(study);
     hoverProbe.clear();
+    distanceRuler.clear();
+    voiTool.setStudy(study);
     updateScalarBar();
     renderer.render();
 }
@@ -422,6 +564,7 @@ loadTestButton.onclick = () => {
 // DICOM folder button -> hidden folder picker -> Loader -> renderer
 const loadDicomButton = document.getElementById('load-dicom') as HTMLButtonElement;
 const dicomInput = document.getElementById('dicom-input') as HTMLInputElement;
+dicomInput.webkitdirectory = true;
 
 loadDicomButton.onclick = () => dicomInput.click();
 

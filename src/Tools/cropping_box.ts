@@ -35,7 +35,7 @@ export function createCroppingBox(
     widget.setCornerHandlesEnabled(false);
 
     const viewWidget = widgetManager.addWidget(widget);
-    viewWidget.setVisibility(false);
+    viewWidget?.setVisibility(false);
     widgetManager.disablePicking();
 
     //6 reusable clipping planes: iMin, iMax, jMin, jMax, kMin, kMax
@@ -96,7 +96,7 @@ export function createCroppingBox(
 
     const syncVisibility = () => {
         const showWidget = cropEnabled && handlesVisible && currentImage !== undefined;
-        viewWidget.setVisibility(showWidget);
+        viewWidget?.setVisibility(showWidget);
         if (showWidget) {
             widgetManager.enablePicking();
         } else {
@@ -144,7 +144,7 @@ export function createCroppingBox(
         isCropEnabled: () => cropEnabled,
         areHandlesVisible: () => handlesVisible,
         dispose() {
-            sub.unsubscribe();
+            sub?.unsubscribe();
             detachPlanes();
             widgetManager.removeWidget(widget);
             widgetManager.delete();

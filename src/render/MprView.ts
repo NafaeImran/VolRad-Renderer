@@ -15,6 +15,7 @@ import vtkMouseCameraTrackballZoomManipulator from '@kitware/vtk.js/Interaction/
 import { worldBounds, type VolumeGeometry, type VolumeStudy, type Vec3 } from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
 import { clampAlpha } from '../Tools/fusion_blend';
+import type { RulerViewport } from '../Tools/distance_ruler';
 import { CROSSHAIR_COLORS, dominantAxis } from '../Tools/crosshairs';
 
 
@@ -82,6 +83,7 @@ class SliceView {
     private needsFit = true;
     private renderQueued = false;
     private hoverCallback?: (world: Vec3 | null) => void;
+    private viewChangeCallbacks: Array<() => void> = [];
     private readonly pane: HTMLElement;
     private readonly crosshairCanvas: HTMLCanvasElement;
     private cursorWorld: Vec3 | null = null;
@@ -271,6 +273,7 @@ class SliceView {
         this.slider.value = String(this.index);
         this.readout.textContent =
             `${this.index + 1} / ${this.count} · ${this.cfg.axisName} ${pos.toFixed(1)} mm`;
+        for (const cb of this.viewChangeCallbacks) cb();
         this.requestRender();
     }
 
@@ -341,6 +344,31 @@ class SliceView {
         const axis = this.cfg.axis;
         const idx = Math.round((pos[axis] - this.bounds[2 * axis]) / this.step);
         this.setIndex(idx);
+    }
+
+    toRulerViewport(): RulerViewport {
+        return {
+            id: this.orientation,
+            label: this.cfg.label,
+            container: this.container,
+            clientToWorld: (x, y) => (this.hasStudy ? this.clientToWorld(x, y) : null),
+            worldToLocal: (w) => (this.hasStudy ? this.worldToScreen(w) : null),
+            isWorldOnSlice: (w) => {
+                const pos = this.bounds[2 * this.cfg.axis] + this.index * this.step;
+                return Math.abs(w[this.cfg.axis] - pos) <= this.step * 1.5;
+            },
+            onViewChange: (cb) => {
+                this.viewChangeCallbacks.push(cb);
+                const camSub = this.base.getActiveCamera().onModified(cb);
+                const ro = new ResizeObserver(cb);
+                ro.observe(this.container);
+                return () => {
+                    this.viewChangeCallbacks = this.viewChangeCallbacks.filter((c) => c !== cb);
+                    camSub?.unsubscribe();
+                    ro.disconnect();
+                };
+            },
+        };
     }
 
     private worldToScreen(world: Vec3): [number, number] | null {
@@ -482,6 +510,7 @@ export class MprViews {
     private petImage?: vtkImageData;
     private study?: VolumeStudy;
     private petDisplayRange?: [number, number];
+    private petThreshold: number | null = null;
     private fusion: MprFusionState = { alpha: 0.5, petVisible: true, ctVisible: true };
     private cursorWorldPos: Vec3 | null = null;
     private crosshairsEnabled = false;
@@ -553,6 +582,11 @@ export class MprViews {
         this.applyFusion();
     }
 
+    setPetThreshold(cutoff: number | null): void {
+        this.petThreshold = cutoff;
+        this.applyFusion();
+    }
+
     resetCameras(): void {
         for (const v of this.views) v.fitCamera();
     }
@@ -575,6 +609,10 @@ export class MprViews {
         if (!enabled) this.cursorWorldPos = null;
     }
 
+    getRulerViewports(): RulerViewport[] {
+        return this.views.map((v) => v.toRulerViewport());
+    }
+
     /**
      * Blend slider → layer opacities. Both layers are at full strength in the
      * middle; moving the slider fades one of them out:
@@ -593,7 +631,21 @@ export class MprViews {
         const [lo, hi] = this.petDisplayRange ?? this.study.pet.range;
         const span = hi - lo || 1;
         this.petOpacity.removeAllPoints();
-        if (ctOpacity > 0) {
+        if (this.petThreshold !== null) {
+            const cut = this.petThreshold;
+            const eps = Math.max(1e-4, span * 0.002);
+            const fullLo = Math.min(lo, this.study.pet.range[0]);
+            const fullHi = Math.max(hi, this.study.pet.range[1], cut + eps);
+            if (cut <= fullLo) {
+                this.petOpacity.addPoint(fullLo, 1);
+                this.petOpacity.addPoint(fullHi, 1);
+            } else {
+                this.petOpacity.addPoint(fullLo, 0);
+                this.petOpacity.addPoint(Math.max(fullLo, cut - eps), 0);
+                this.petOpacity.addPoint(cut, 1);
+                this.petOpacity.addPoint(fullHi, 1);
+            }
+        } else if (ctOpacity > 0) {
             this.petOpacity.addPoint(lo, 0);
             this.petOpacity.addPoint(lo + 0.1 * span, 0);
             this.petOpacity.addPoint(lo + 0.4 * span, 1);
