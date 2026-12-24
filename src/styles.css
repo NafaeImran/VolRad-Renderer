@@ -198,6 +198,13 @@ button { cursor: pointer; }
   white-space: nowrap;
 }
 
+/* ---------- Crosshair overlay canvas ---------- */
+.pane__crosshairs {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 /* ---------- On-canvas scalar bar legend ---------- */
 .scalar-bar {
   position: absolute;

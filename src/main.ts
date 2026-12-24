@@ -176,6 +176,12 @@ mpr.onHover((world) => hoverProbe.update(renderer.getStudy(), world, '2d'));
 renderer.onHover((world) => hoverProbe.update(renderer.getStudy(), world, '3d'));
 
 
+// Crosshair Navigation Logic
+const showCrosshairsCheckbox = document.getElementById('show-crosshairs') as HTMLInputElement;
+showCrosshairsCheckbox.onchange = () => mpr.setCrosshairsEnabled(showCrosshairsCheckbox.checked);
+mpr.onNavigate((world) => hoverProbe.update(renderer.getStudy(), world, '2d'));
+
+
 // Reset Camera Logic
 const resetCameraButton = document.getElementById('reset-camera') as HTMLButtonElement;
 resetCameraButton.onclick = () => {renderer.resetCamera(); renderer.render(); mpr.resetCameras();};
