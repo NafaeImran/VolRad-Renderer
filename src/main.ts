@@ -22,6 +22,9 @@ import { createVoiTool } from './Tools/voi_stats';
 import { createGradientOpacityControl } from './Tools/gradient_opacity';
 import { createColorMapEditorControl } from './Tools/colormap_editor';
 import { createIsosurfacePanel } from './Tools/isosurface';
+import { createPlotOverLineTool } from './Tools/plot_over_line';
+import { createAngleTool } from './Tools/angle_measure';
+import { createLightingQualityControl } from './Tools/lighting_quality';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -142,6 +145,7 @@ renderModeSelect.onchange = () => {
     shadingCheckbox.disabled = projection;
     shadingCheckbox.title = projection ? `Shading does not apply in ${mode} mode` : '';
     airThresholdField.hidden = !AIR_SKIPPING_MODES.has(mode);
+    syncLightingActive();
     renderer.render();
 };
 
@@ -214,7 +218,42 @@ const ctWindowLevel = createCtWindowLevelControl(
 const shadingCheckbox = document.getElementById('shade') as HTMLInputElement;
 shadingCheckbox.checked = true;
 renderer.setShading(shadingCheckbox.checked, false);
-shadingCheckbox.onchange = () => {renderer.setShading(shadingCheckbox.checked); renderer.render();};
+shadingCheckbox.onchange = () => {
+    renderer.setShading(shadingCheckbox.checked);
+    syncLightingActive();
+    renderer.render();
+};
+
+// Lighting & ray-casting quality
+const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const lightingQuality = createLightingQualityControl(
+    {
+        ambient: byId('light-ambient'),
+        diffuse: byId('light-diffuse'),
+        specular: byId('light-specular'),
+        specularPower: byId('light-specular-power'),
+        ambientValue: byId('light-ambient-value'),
+        diffuseValue: byId('light-diffuse-value'),
+        specularValue: byId('light-specular-value'),
+        specularPowerValue: byId('light-specular-power-value'),
+        lightingNote: byId('lighting-note'),
+        sampleDistance: byId('sample-distance'),
+        sampleDistanceValue: byId('sample-distance-value'),
+        jittering: byId('ray-jitter'),
+        autoAdjust: byId('auto-adjust'),
+        resetButton: byId('lighting-reset'),
+    },
+    renderer
+);
+
+// Lighting only shows with Shading on, and only Composite shades its samples.
+function syncLightingActive(): void {
+    const mode = renderer.getRenderMode();
+    if (!RENDER_MODES[mode].shaded) lightingQuality.setLightingActive(false, `Lighting doesn't apply in ${mode} mode.`);
+    else if (!shadingCheckbox.checked) lightingQuality.setLightingActive(false, 'Turn on Shading to use the lighting sliders.');
+    else lightingQuality.setLightingActive(true);
+}
+syncLightingActive();
 
 
 // Gradient Opacity Modulation Logic
@@ -374,21 +413,49 @@ const isosurfacePanel = createIsosurfacePanel(
     renderer.getIsosurfaces()
 );
 
-//keep Ruler mode and VOI mode mutually exclusive so clicks never collide
-rulerActiveCheckbox.onchange = () => {
-    if (rulerActiveCheckbox.checked && voiActiveCheckbox.checked) {
-        voiActiveCheckbox.checked = false;
-        voiTool.setActive(false);
+// Plot Over Line: PET / CT intensity profile along a drawn line
+const profileActiveCheckbox = document.getElementById('profile-active') as HTMLInputElement;
+const plotOverLine = createPlotOverLineTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    {
+        hintEl: document.getElementById('profile-hint') as HTMLElement,
+        chartEl: document.getElementById('profile-chart') as HTMLElement,
+        readoutEl: document.getElementById('profile-readout') as HTMLElement,
+        summaryEl: document.getElementById('profile-summary') as HTMLElement,
+        clearBtn: document.getElementById('profile-clear') as HTMLButtonElement,
     }
-    distanceRuler.setActive(rulerActiveCheckbox.checked);
-};
-voiActiveCheckbox.onchange = () => {
-    if (voiActiveCheckbox.checked && rulerActiveCheckbox.checked) {
-        rulerActiveCheckbox.checked = false;
-        distanceRuler.setActive(false);
-    }
-    voiTool.setActive(voiActiveCheckbox.checked);
-};
+);
+
+// Angle: 3-point protractor on the slices or the 3D view
+const angleActiveCheckbox = document.getElementById('angle-active') as HTMLInputElement;
+const angleTool = createAngleTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    document.getElementById('angle-list') as HTMLElement,
+    document.getElementById('angle-clear') as HTMLButtonElement,
+    document.getElementById('angle-hint') as HTMLElement
+);
+
+// Ruler, Angle, VOI and Profile modes all take left-clicks, so only one can be on at a time.
+// The others are switched off before the chosen one turns on (they share the crosshair cursor).
+const clickModes = [
+    { checkbox: rulerActiveCheckbox, tool: distanceRuler },
+    { checkbox: angleActiveCheckbox, tool: angleTool },
+    { checkbox: voiActiveCheckbox, tool: voiTool },
+    { checkbox: profileActiveCheckbox, tool: plotOverLine },
+];
+for (const mode of clickModes) {
+    mode.checkbox.onchange = () => {
+        if (mode.checkbox.checked) {
+            for (const other of clickModes) {
+                if (other !== mode && other.checkbox.checked) {
+                    other.checkbox.checked = false;
+                    other.tool.setActive(false);
+                }
+            }
+        }
+        mode.tool.setActive(mode.checkbox.checked);
+    };
+}
 
 
 // SUV Thresholding / Hotspot Isolation Logic
@@ -504,6 +571,7 @@ function describeStudy(study: VolumeStudy): string {
 
 function showStudy(study: VolumeStudy): void {
     renderer.setStudy(study);
+    lightingQuality.refresh();
     syncAirThresholdInput();
     isosurfacePanel.refresh();
 
@@ -562,6 +630,8 @@ function showStudy(study: VolumeStudy): void {
     infoEl.textContent = describeStudy(study);
     hoverProbe.clear();
     distanceRuler.clear();
+    angleTool.clear();
+    plotOverLine.setStudy(study);
     voiTool.setStudy(study);
     updateScalarBar();
     renderer.render();
