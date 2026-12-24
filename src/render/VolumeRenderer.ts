@@ -35,6 +35,7 @@ import { pickVolumeRay } from '../Tools/hover_probe';
 import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
 import type { RulerViewport } from '../Tools/distance_ruler';
 import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
+import { buildThresholdOpacity } from '../Tools/suv_threshold';
 
 
 export class VolumeRenderer {
@@ -446,6 +447,13 @@ export class VolumeRenderer {
 
     render(): void {
         this.grw.getRenderWindow().render();
+    }
+
+    //apply a hard SUV cutoff mask to the PET opacity transfer function
+    setPetThreshold(cutoff: number | null, rerender = true): void {
+        if (!this.study || cutoff === null) return;
+        applyOpacity(buildThresholdOpacity(this.study.pet.range, cutoff), this.opacityTransferFunction);
+        if (rerender) this.render();
     }
 
     applyPreset(name: string, rerender = true): void {
