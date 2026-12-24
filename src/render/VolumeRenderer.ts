@@ -21,6 +21,7 @@ import {
     defaultCtColor,
     applyColor,
     applyOpacity,
+    type ColorPoint,
 } from './transferFunctions';
 import { ctFuser } from '../Tools/ct_fuser';
 import { buildCtWindowOpacity, CT_WL_PRESETS, windowLevelRange } from '../Tools/ct_window_level';
@@ -486,6 +487,12 @@ export class VolumeRenderer {
         if (cmap) {
             applyColor(cmap.build(this.study?.pet.range || [0, 1]), this.colorTransferFunction!);
         }
+    }
+
+    //apply custom RGB stops (from the full color map editor) to the PET transfer function
+    setPetColorPoints(points: ColorPoint[], rerender = false): void {
+        applyColor(points, this.colorTransferFunction);
+        if (rerender) this.render();
     }
 
     setCtColorMap(name: string, rerender = false): void {
