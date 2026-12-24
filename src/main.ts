@@ -24,6 +24,7 @@ import { createColorMapEditorControl } from './Tools/colormap_editor';
 import { createIsosurfacePanel } from './Tools/isosurface';
 import { createPlotOverLineTool } from './Tools/plot_over_line';
 import { createAngleTool } from './Tools/angle_measure';
+import { createLightingQualityControl } from './Tools/lighting_quality';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -144,6 +145,7 @@ renderModeSelect.onchange = () => {
     shadingCheckbox.disabled = projection;
     shadingCheckbox.title = projection ? `Shading does not apply in ${mode} mode` : '';
     airThresholdField.hidden = !AIR_SKIPPING_MODES.has(mode);
+    syncLightingActive();
     renderer.render();
 };
 
@@ -216,7 +218,42 @@ const ctWindowLevel = createCtWindowLevelControl(
 const shadingCheckbox = document.getElementById('shade') as HTMLInputElement;
 shadingCheckbox.checked = true;
 renderer.setShading(shadingCheckbox.checked, false);
-shadingCheckbox.onchange = () => {renderer.setShading(shadingCheckbox.checked); renderer.render();};
+shadingCheckbox.onchange = () => {
+    renderer.setShading(shadingCheckbox.checked);
+    syncLightingActive();
+    renderer.render();
+};
+
+// Lighting & ray-casting quality
+const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const lightingQuality = createLightingQualityControl(
+    {
+        ambient: byId('light-ambient'),
+        diffuse: byId('light-diffuse'),
+        specular: byId('light-specular'),
+        specularPower: byId('light-specular-power'),
+        ambientValue: byId('light-ambient-value'),
+        diffuseValue: byId('light-diffuse-value'),
+        specularValue: byId('light-specular-value'),
+        specularPowerValue: byId('light-specular-power-value'),
+        lightingNote: byId('lighting-note'),
+        sampleDistance: byId('sample-distance'),
+        sampleDistanceValue: byId('sample-distance-value'),
+        jittering: byId('ray-jitter'),
+        autoAdjust: byId('auto-adjust'),
+        resetButton: byId('lighting-reset'),
+    },
+    renderer
+);
+
+// Lighting only shows with Shading on, and only Composite shades its samples.
+function syncLightingActive(): void {
+    const mode = renderer.getRenderMode();
+    if (!RENDER_MODES[mode].shaded) lightingQuality.setLightingActive(false, `Lighting doesn't apply in ${mode} mode.`);
+    else if (!shadingCheckbox.checked) lightingQuality.setLightingActive(false, 'Turn on Shading to use the lighting sliders.');
+    else lightingQuality.setLightingActive(true);
+}
+syncLightingActive();
 
 
 // Gradient Opacity Modulation Logic
@@ -534,6 +571,7 @@ function describeStudy(study: VolumeStudy): string {
 
 function showStudy(study: VolumeStudy): void {
     renderer.setStudy(study);
+    lightingQuality.refresh();
     syncAirThresholdInput();
     isosurfacePanel.refresh();
 

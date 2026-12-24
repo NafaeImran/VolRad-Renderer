@@ -39,6 +39,12 @@ import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../T
 import { buildThresholdOpacity } from '../Tools/suv_threshold';
 import { createIsosurfaceTool, type IsosurfaceTool } from '../Tools/isosurface';
 import {
+    DEFAULT_LIGHTING,
+    DEFAULT_QUALITY,
+    type LightingState,
+    type QualityState,
+} from '../Tools/lighting_quality';
+import {
     applyGradientOpacity,
     DEFAULT_GRADIENT_OPACITY,
     type GradientOpacityState,
@@ -135,6 +141,12 @@ const PROJECTION_SHADER_FIXES = [
     ], true),
 ];
 
+/**
+ * With jittering off, every ray starts one full step in instead of at a random fraction of a step,
+ * so samples line up in slabs and the wood-grain banding becomes visible. (vtk.js 38 always jitters.)
+ */
+const NO_JITTER_FIX = fragmentFix('float jitter = 0.01 + 0.99 * fragmentSeed;', ['float jitter = 1.0;']);
+
 export class VolumeRenderer {
 
     private grw: vtkGenericRenderWindow;
@@ -150,6 +162,9 @@ export class VolumeRenderer {
     private renderMode: RenderMode = 'Composite';
     private shadingRequested = false;
     private airThreshold = 0;
+    private lighting: LightingState = { ...DEFAULT_LIGHTING };
+    private quality: QualityState = { ...DEFAULT_QUALITY };
+    private minSpacing?: number;
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -180,9 +195,8 @@ export class VolumeRenderer {
         new ResizeObserver(() => this.grw?.resize()).observe(container);
 
         this.mapper = vtkVolumeMapper.newInstance();
-        (this.mapper.getViewSpecificProperties() as Record<string, unknown>).OpenGL = {
-            ShaderReplacements: PROJECTION_SHADER_FIXES,
-        };
+        this.applyShaderFixes();
+        this.mapper.setAutoAdjustSampleDistances(this.quality.autoAdjust);
         this.volume = vtkVolume.newInstance();
         this.volume.setMapper(this.mapper);
         this.colorTransferFunction = vtkColorTransferFunction.newInstance();
@@ -195,9 +209,7 @@ export class VolumeRenderer {
         prop.setRGBTransferFunction(0, this.colorTransferFunction);
         prop.setScalarOpacity(0, this.opacityTransferFunction);
         prop.setInterpolationTypeToLinear();
-        prop.setAmbient(0.25);
-        prop.setDiffuse(0.75);
-        prop.setSpecular(0.2);
+        this.applyLighting();
 
         this.orientationCube = createOrientationCube(
             this.grw.getInteractor(),
@@ -253,7 +265,8 @@ export class VolumeRenderer {
             ctColor: this.ctColorTransferFunction,
             spacing: Math.min(minSpacing, ...(study.ct?.geometry.spacing ?? [])),
         });
-        this.mapper.setSampleDistance(minSpacing * 0.5);
+        this.minSpacing = minSpacing;
+        this.applySampleDistance();
 
         const prop = this.volume.getProperty();
         prop.setIndependentComponents(true);
@@ -315,6 +328,64 @@ export class VolumeRenderer {
 
     getAirThreshold(): number {
         return this.airThreshold;
+    }
+
+    /** Ambient / diffuse / specular coefficients; visible only while shading is on. */
+    setLighting(lighting: Partial<LightingState>, rerender = true): void {
+        Object.assign(this.lighting, lighting);
+        this.applyLighting();
+        if (rerender) this.render();
+    }
+
+    getLighting(): LightingState {
+        return { ...this.lighting };
+    }
+
+    /** Ray step (× smallest voxel spacing), jittering, and adaptive resolution while interacting. */
+    setQuality(quality: Partial<QualityState>, rerender = true): void {
+        const jitterChanged = quality.jittering !== undefined && quality.jittering !== this.quality.jittering;
+        Object.assign(this.quality, quality);
+        this.applySampleDistance();
+        this.mapper.setAutoAdjustSampleDistances(this.quality.autoAdjust);
+        if (jitterChanged) this.applyShaderFixes();
+        if (rerender) this.render();
+    }
+
+    getQuality(): QualityState {
+        return { ...this.quality };
+    }
+
+    /** Smallest PET voxel spacing (mm), which the sample distance is relative to. */
+    getMinSpacing(): number | undefined {
+        return this.minSpacing;
+    }
+
+    private applyLighting(): void {
+        const prop = this.volume.getProperty();
+        prop.setAmbient(this.lighting.ambient);
+        prop.setDiffuse(this.lighting.diffuse);
+        prop.setSpecular(this.lighting.specular);
+        prop.setSpecularPower(this.lighting.specularPower);
+    }
+
+    private applySampleDistance(): void {
+        if (this.minSpacing === undefined) return;
+        const distance = this.minSpacing * this.quality.sampleDistanceFactor;
+        this.mapper.setSampleDistance(distance);
+        // Only a warning threshold in vtk.js 38, but keep it above the real step count to avoid console spam.
+        const b = this.imageData?.getBounds();
+        const diagonal = b ? Math.hypot(b[1] - b[0], b[3] - b[2], b[5] - b[4]) : 0;
+        this.mapper.setMaximumSamplesPerRay(Math.max(1000, Math.ceil((diagonal / distance) * 1.1)));
+    }
+
+    /**
+     * The mapper compares its replacement list by content, so assigning a new list makes it
+     * rebuild the shader on the next render.
+     */
+    private applyShaderFixes(): void {
+        (this.mapper.getViewSpecificProperties() as Record<string, unknown>).OpenGL = {
+            ShaderReplacements: this.quality.jittering ? PROJECTION_SHADER_FIXES : [...PROJECTION_SHADER_FIXES, NO_JITTER_FIX],
+        };
     }
 
 
