@@ -37,6 +37,11 @@ import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
 import type { RulerViewport } from '../Tools/distance_ruler';
 import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
 import { buildThresholdOpacity } from '../Tools/suv_threshold';
+import {
+    applyGradientOpacity,
+    DEFAULT_GRADIENT_OPACITY,
+    type GradientOpacityState,
+} from '../Tools/gradient_opacity';
 
 
 export class VolumeRenderer {
@@ -65,6 +70,7 @@ export class VolumeRenderer {
     private petVisible = true;
     private ctVisible = true;
     private fusionAlpha = 0.5;
+    private gradientOpacity: GradientOpacityState = { ...DEFAULT_GRADIENT_OPACITY };
     private hoverCallback?: (world: Vec3 | null) => void;
 
     constructor(container: HTMLElement) { 
@@ -181,6 +187,13 @@ export class VolumeRenderer {
         applyColor(COLOR_MAPS[0].build([low, high]), this.colorTransferFunction);
         applyOpacity(defaultOpacity([low, high]), this.opacityTransferFunction);
         this.updateComponentWeights();
+        applyGradientOpacity(
+            prop,
+            this.fused,
+            study.pet.range,
+            study.ct?.range,
+            this.gradientOpacity
+        );
         this.resetCamera();
     }
 
@@ -525,6 +538,20 @@ export class VolumeRenderer {
     setShading(enabled: boolean, rerender = true): void {
         const prop = this.volume.getProperty();
         prop.setShade(enabled);
+        if (rerender) this.render();
+    }
+
+    setGradientOpacity(state: GradientOpacityState, rerender = true): void {
+        this.gradientOpacity = { ...state };
+        if (this.study) {
+            applyGradientOpacity(
+                this.volume.getProperty(),
+                this.fused,
+                this.study.pet.range,
+                this.study.ct?.range,
+                this.gradientOpacity
+            );
+        }
         if (rerender) this.render();
     }
 

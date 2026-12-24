@@ -19,6 +19,7 @@ import { createDistanceRulerTool } from './Tools/distance_ruler';
 import { createSuvRangeControl } from './Tools/suv_range';
 import { createSuvThresholdControl } from './Tools/suv_threshold';
 import { createVoiTool } from './Tools/voi_stats';
+import { createGradientOpacityControl } from './Tools/gradient_opacity';
 import { createColorMapEditorControl } from './Tools/colormap_editor';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
@@ -195,6 +196,28 @@ const shadingCheckbox = document.getElementById('shade') as HTMLInputElement;
 shadingCheckbox.checked = true;
 renderer.setShading(shadingCheckbox.checked, false);
 shadingCheckbox.onchange = () => {renderer.setShading(shadingCheckbox.checked); renderer.render();};
+
+
+// Gradient Opacity Modulation Logic
+const gradOpEnabled = document.getElementById('grad-op-enabled') as HTMLInputElement;
+const gradOpTarget = document.getElementById('grad-op-target') as HTMLSelectElement;
+const gradOpMin = document.getElementById('grad-op-min') as HTMLInputElement;
+const gradOpMax = document.getElementById('grad-op-max') as HTMLInputElement;
+const gradOpMinAlpha = document.getElementById('grad-op-min-alpha') as HTMLInputElement;
+const gradOpMinValue = document.getElementById('grad-op-min-value') as HTMLSpanElement;
+const gradOpMaxValue = document.getElementById('grad-op-max-value') as HTMLSpanElement;
+const gradOpMinAlphaValue = document.getElementById('grad-op-min-alpha-value') as HTMLSpanElement;
+const gradientOpacity = createGradientOpacityControl(
+    gradOpEnabled,
+    gradOpTarget,
+    gradOpMin,
+    gradOpMax,
+    gradOpMinAlpha,
+    gradOpMinValue,
+    gradOpMaxValue,
+    gradOpMinAlphaValue,
+    (state) => renderer.setGradientOpacity(state)
+);
 
 
 // Color Legend Logic
@@ -456,6 +479,7 @@ function showStudy(study: VolumeStudy): void {
     ctColorMapSelect.disabled = !ctAvailable;
     ctWlCardEl.hidden = !ctAvailable;
     ctWindowLevel.setEnabled(ctAvailable);
+    gradientOpacity.setCtAvailable(ctAvailable);
     if (ctAvailable) {
         renderer.setCtColorMap(ctColorMapSelect.value);
         renderer.setCtWindowLevel(ctWindowLevel.getWindow(), ctWindowLevel.getLevel(), false);
