@@ -510,6 +510,7 @@ export class MprViews {
     private petImage?: vtkImageData;
     private study?: VolumeStudy;
     private petDisplayRange?: [number, number];
+    private petThreshold: number | null = null;
     private fusion: MprFusionState = { alpha: 0.5, petVisible: true, ctVisible: true };
     private cursorWorldPos: Vec3 | null = null;
     private crosshairsEnabled = false;
@@ -581,6 +582,11 @@ export class MprViews {
         this.applyFusion();
     }
 
+    setPetThreshold(cutoff: number | null): void {
+        this.petThreshold = cutoff;
+        this.applyFusion();
+    }
+
     resetCameras(): void {
         for (const v of this.views) v.fitCamera();
     }
@@ -625,7 +631,21 @@ export class MprViews {
         const [lo, hi] = this.petDisplayRange ?? this.study.pet.range;
         const span = hi - lo || 1;
         this.petOpacity.removeAllPoints();
-        if (ctOpacity > 0) {
+        if (this.petThreshold !== null) {
+            const cut = this.petThreshold;
+            const eps = Math.max(1e-4, span * 0.002);
+            const fullLo = Math.min(lo, this.study.pet.range[0]);
+            const fullHi = Math.max(hi, this.study.pet.range[1], cut + eps);
+            if (cut <= fullLo) {
+                this.petOpacity.addPoint(fullLo, 1);
+                this.petOpacity.addPoint(fullHi, 1);
+            } else {
+                this.petOpacity.addPoint(fullLo, 0);
+                this.petOpacity.addPoint(Math.max(fullLo, cut - eps), 0);
+                this.petOpacity.addPoint(cut, 1);
+                this.petOpacity.addPoint(fullHi, 1);
+            }
+        } else if (ctOpacity > 0) {
             this.petOpacity.addPoint(lo, 0);
             this.petOpacity.addPoint(lo + 0.1 * span, 0);
             this.petOpacity.addPoint(lo + 0.4 * span, 1);

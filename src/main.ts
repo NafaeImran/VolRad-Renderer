@@ -17,6 +17,7 @@ import { createSeriesPickerControl } from './Tools/series_picker';
 import { createHoverProbeControl } from './Tools/hover_probe';
 import { createDistanceRulerTool } from './Tools/distance_ruler';
 import { createSuvRangeControl } from './Tools/suv_range';
+import { createSuvThresholdControl } from './Tools/suv_threshold';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -264,6 +265,30 @@ const distanceRuler = createDistanceRulerTool(
 rulerActiveCheckbox.onchange = () => distanceRuler.setActive(rulerActiveCheckbox.checked);
 
 
+// SUV Thresholding / Hotspot Isolation Logic
+const thresholdEnabledCheckbox = document.getElementById('threshold-enabled') as HTMLInputElement;
+const thresholdModeSelect = document.getElementById('threshold-mode') as HTMLSelectElement;
+const thresholdValueSlider = document.getElementById('threshold-value') as HTMLInputElement;
+const thresholdReadoutEl = document.getElementById('threshold-readout') as HTMLSpanElement;
+const thresholdStatsEl = document.getElementById('threshold-stats') as HTMLParagraphElement;
+const suvThreshold = createSuvThresholdControl(
+    thresholdEnabledCheckbox,
+    thresholdModeSelect,
+    thresholdValueSlider,
+    thresholdReadoutEl,
+    thresholdStatsEl,
+    (cutoff) => {
+        mpr.setPetThreshold(cutoff);
+        if (cutoff !== null) {
+            renderer.setPetThreshold(cutoff);
+        } else {
+            rebuildOpacityEditor();
+            renderer.render();
+        }
+    }
+);
+
+
 // Study display: shared by the test volume and real DICOM data
 let opacityEditor: OpacityEditor | undefined;
 let ctOpacityEditor: OpacityEditor | undefined;
@@ -398,6 +423,11 @@ function showStudy(study: VolumeStudy): void {
 
     mpr.setStudy(study);
     mpr.setFusion({ alpha: fusionBlend.getAlpha(), petVisible: true, ctVisible: ctAvailable });
+
+    suvThreshold.setChannel(study.pet);
+    const activeCutoff = suvThreshold.getCutoff();
+    mpr.setPetThreshold(activeCutoff);
+    if (activeCutoff !== null) renderer.setPetThreshold(activeCutoff, false);
 
     infoEl.textContent = describeStudy(study);
     hoverProbe.clear();

@@ -471,6 +471,14 @@ button { cursor: pointer; }
 }
 .ruler-list__del:hover { background: var(--surface-2); color: var(--text); }
 
+/* ---------- SUV threshold stats readout ---------- */
+.threshold-stats {
+  margin: 4px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- Toggle switch (styled checkbox) ---------- */
 .switch {
   appearance: none; -webkit-appearance: none;
