@@ -37,6 +37,21 @@ import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
 import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
 
 
+export type RenderMode = 'Composite' | 'MIP' | 'MinIP' | 'Average' | 'Additive';
+
+/**
+ * Volume blend modes. Only Composite blends samples with opacity and lighting;
+ * the projection modes reduce each ray to one value (max, min, mean, sum), so
+ * shading has nothing to act on there.
+ */
+export const RENDER_MODES: Record<RenderMode, { blend: BlendMode; shaded: boolean; label: string }> = {
+    Composite: { blend: BlendMode.COMPOSITE_BLEND, shaded: true, label: 'Composite' },
+    MIP: { blend: BlendMode.MAXIMUM_INTENSITY_BLEND, shaded: false, label: 'MIP (maximum)' },
+    MinIP: { blend: BlendMode.MINIMUM_INTENSITY_BLEND, shaded: false, label: 'MinIP (minimum)' },
+    Average: { blend: BlendMode.AVERAGE_INTENSITY_BLEND, shaded: false, label: 'Average' },
+    Additive: { blend: BlendMode.ADDITIVE_INTENSITY_BLEND, shaded: false, label: 'Additive' },
+};
+
 export class VolumeRenderer {
 
     private grw: vtkGenericRenderWindow;
@@ -48,6 +63,8 @@ export class VolumeRenderer {
     private clippingPlane: ClippingPlaneTool;
     private cutFaceImages: vtkImageData[] = [];
     private rollAnimation?: { total: number; applied: number; start: number };
+    private renderMode: RenderMode = 'Composite';
+    private shadingRequested = false;
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -77,6 +94,24 @@ export class VolumeRenderer {
         new ResizeObserver(() => this.grw?.resize()).observe(container);
 
         this.mapper = vtkVolumeMapper.newInstance();
+        // vtk.js 38 bug: the average/additive shader tests `totalWeight` in both modes but only
+        // declares it for Average, so Additive fails to compile. Guard the test per mode.
+        (this.mapper.getViewSpecificProperties() as Record<string, unknown>).OpenGL = {
+            ShaderReplacements: [{
+                shaderType: 'Fragment',
+                originalValue: 'if (totalWeight > 0.0) {',
+                replacementValue: [
+                    '',
+                    '#if vtkBlendMode == AVERAGE_INTENSITY_BLEND',
+                    '    if (totalWeight > 0.0) {',
+                    '#else',
+                    '    if (true) {',
+                    '#endif',
+                ],
+                replaceFirst: true,
+                replaceAll: false,
+            }],
+        };
         this.volume = vtkVolume.newInstance();
         this.volume.setMapper(this.mapper);
         this.colorTransferFunction = vtkColorTransferFunction.newInstance();
@@ -459,23 +494,26 @@ export class VolumeRenderer {
         return this.ctLevel;
     }
 
-    setRenderMode(mode: 'MIP' | 'Composite', rerender = true): void {
-        const renderer = this.grw.getRenderer();
-        switch (mode) {
-            case 'MIP':
-                this.mapper.setBlendMode(BlendMode.MAXIMUM_INTENSITY_BLEND);
-                break;
-            case 'Composite':
-                this.mapper.setBlendMode(BlendMode.COMPOSITE_BLEND);
-                break;
-        }
+    setRenderMode(mode: RenderMode, rerender = true): void {
+        this.renderMode = mode;
+        this.mapper.setBlendMode(RENDER_MODES[mode].blend);
+        this.applyShading();
         if (rerender) this.render();
     }
 
+    getRenderMode(): RenderMode {
+        return this.renderMode;
+    }
+
+    /** Remembers the user's choice; it only takes effect in modes that light their samples. */
     setShading(enabled: boolean, rerender = true): void {
-        const prop = this.volume.getProperty();
-        prop.setShade(enabled);
+        this.shadingRequested = enabled;
+        this.applyShading();
         if (rerender) this.render();
+    }
+
+    private applyShading(): void {
+        this.volume.getProperty().setShade(this.shadingRequested && RENDER_MODES[this.renderMode].shaded);
     }
 
 
