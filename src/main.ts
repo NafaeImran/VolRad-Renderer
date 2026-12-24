@@ -1,5 +1,5 @@
 import './styles.css';
-import { VolumeRenderer } from './render/VolumeRenderer';
+import { RENDER_MODES, VolumeRenderer, type RenderMode } from './render/VolumeRenderer';
 import { makeTestPET } from './volume/testData';
 import {
     buildStudyFromSelection,
@@ -21,6 +21,7 @@ import { createSuvThresholdControl } from './Tools/suv_threshold';
 import { createVoiTool } from './Tools/voi_stats';
 import { createGradientOpacityControl } from './Tools/gradient_opacity';
 import { createColorMapEditorControl } from './Tools/colormap_editor';
+import { createIsosurfacePanel } from './Tools/isosurface';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -113,7 +114,7 @@ const suvRange = createSuvRangeControl(
         const study = renderer.getStudy();
         if (study) colorMapEditor.setRange(displayRange, study.pet.units);
         mpr.setPetDisplayRange(displayRange);
-        rebuildOpacityEditor();
+        opacityEditor?.setRange(displayRange);
         updateScalarBar();
         renderer.render();
     }
@@ -122,22 +123,40 @@ const suvRange = createSuvRangeControl(
 
 // Renderer Logic
 const renderModeSelect = document.getElementById('mode') as HTMLSelectElement;
-for (const m of ['MIP', 'Composite'])
-    renderModeSelect.add(new Option(m, m));
+for (const [mode, { label }] of Object.entries(RENDER_MODES))
+    renderModeSelect.add(new Option(label, mode));
 renderModeSelect.value = 'Composite';
 const orthoCheckbox = document.getElementById('ortho') as HTMLInputElement;
 orthoCheckbox.onchange = () => renderer.setParallelProjection(orthoCheckbox.checked);
 
-// Whole-body MIPs read best without perspective, so switching to MIP turns orthographic on.
+// Projection modes (MIP, MinIP, Average, Additive) read best without perspective, so they turn orthographic on.
+// Shading only applies to Composite, so its switch is greyed out (but remembered) in the other modes.
 renderModeSelect.onchange = () => {
-    const mode = renderModeSelect.value as 'MIP' | 'Composite';
+    const mode = renderModeSelect.value as RenderMode;
     renderer.setRenderMode(mode, false);
-    if (mode === 'MIP' && !orthoCheckbox.checked) {
+    const projection = !RENDER_MODES[mode].shaded;
+    if (projection && !orthoCheckbox.checked) {
         orthoCheckbox.checked = true;
         renderer.setParallelProjection(true, false);
     }
+    shadingCheckbox.disabled = projection;
+    shadingCheckbox.title = projection ? `Shading does not apply in ${mode} mode` : '';
+    airThresholdField.hidden = !AIR_SKIPPING_MODES.has(mode);
     renderer.render();
 };
+
+// MinIP, Average and Additive skip "air" samples below this PET value; MIP and Composite ignore it.
+const AIR_SKIPPING_MODES = new Set<RenderMode>(['MinIP', 'Average', 'Additive']);
+const airThresholdField = document.getElementById('air-threshold-field') as HTMLDivElement;
+const airThresholdInput = document.getElementById('air-threshold') as HTMLInputElement;
+airThresholdInput.onchange = () => {
+    const value = airThresholdInput.valueAsNumber;
+    if (Number.isFinite(value)) renderer.setAirThreshold(value);
+    else syncAirThresholdInput();
+};
+function syncAirThresholdInput(): void {
+    airThresholdInput.value = String(Number(renderer.getAirThreshold().toPrecision(3)));
+}
 
 
 // Channel Visibility Logic
@@ -341,6 +360,20 @@ const voiTool = createVoiTool(
     voiHintEl
 );
 
+// Isosurfaces: marching-cubes shells on the PET or CT channel
+const isosurfacePanel = createIsosurfacePanel(
+    {
+        channelSelect: document.getElementById('iso-channel') as HTMLSelectElement,
+        valueInput: document.getElementById('iso-value') as HTMLInputElement,
+        valueLabel: document.getElementById('iso-value-label') as HTMLElement,
+        addButton: document.getElementById('iso-add') as HTMLButtonElement,
+        clearButton: document.getElementById('iso-clear') as HTMLButtonElement,
+        statusEl: document.getElementById('iso-status') as HTMLElement,
+        listEl: document.getElementById('iso-list') as HTMLElement,
+    },
+    renderer.getIsosurfaces()
+);
+
 //keep Ruler mode and VOI mode mutually exclusive so clicks never collide
 rulerActiveCheckbox.onchange = () => {
     if (rulerActiveCheckbox.checked && voiActiveCheckbox.checked) {
@@ -471,6 +504,8 @@ function describeStudy(study: VolumeStudy): string {
 
 function showStudy(study: VolumeStudy): void {
     renderer.setStudy(study);
+    syncAirThresholdInput();
+    isosurfacePanel.refresh();
 
     // setStudy resets to the default colour map; keep the user's editor stops/invert/log.
     renderer.setPetColorPoints(colorMapEditor.buildPoints(renderer.getPetDisplayRange()), false);
