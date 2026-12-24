@@ -52,6 +52,81 @@ export const RENDER_MODES: Record<RenderMode, { blend: BlendMode; shaded: boolea
     Additive: { blend: BlendMode.ADDITIVE_INTENSITY_BLEND, shaded: false, label: 'Additive' },
 };
 
+/** Share of the PET range treated as air by default in MinIP / Average / Additive. */
+const DEFAULT_AIR_FRACTION = 0.01;
+
+const fragmentFix = (originalValue: string, replacementValue: string[], replaceAll = false) => ({
+    shaderType: 'Fragment',
+    originalValue,
+    replacementValue: ['', ...replacementValue],
+    replaceFirst: true,
+    replaceAll,
+});
+
+/** Shader text with regex characters escaped, for the replacements that use `replaceAll`. */
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const MIN_OP = 'selectedValue = OP(selectedValue, currentValue);';
+const MIN_OUT = 'gl_FragData[0] = getColorForValue(selectedValue, selectedPosVC, selectedPosIS);';
+
+/**
+ * Patches to vtk.js's volume fragment shader (checked against 38.0.9 and 38.3.3, the latest release).
+ *
+ * 1. Additive: the average/additive code tests `totalWeight` in both modes but only declares it for
+ *    Average, so Additive fails to compile and the view goes blank. Still broken in 38.3.3.
+ * 2. The "ignore air" range (volumeProperty ipScalarRange) is one [min, max] that every component
+ *    must fall inside. For fused data that can't fit CT (HU) and PET (SUV) at once, so the check is
+ *    made on the PET channel only: component 1 when fused (0 is CT), else component 0.
+ * 3. MinIP doesn't use that range at all, so the air around the patient always wins the minimum.
+ *    Here it only takes the minimum over samples inside the range, and draws nothing if none were.
+ */
+const PROJECTION_SHADER_FIXES = [
+    fragmentFix('if (totalWeight > 0.0) {', [
+        '#if vtkBlendMode == AVERAGE_INTENSITY_BLEND',
+        '    if (totalWeight > 0.0) {',
+        '#else',
+        '    if (true) {',
+        '#endif',
+    ]),
+    fragmentFix('bool valueWithinScalarRange(vec4 val) {', [
+        'bool valueWithinScalarRange(vec4 val) {',
+        '#if vtkNumberOfComponents > 1',
+        '  const int petComponent = 1;',
+        '#else',
+        '  const int petComponent = 0;',
+        '#endif',
+        '  return volume.ipScalarRangeMin[petComponent] <= val[petComponent] &&',
+        '         val[petComponent] <= volume.ipScalarRangeMax[petComponent];',
+        '}',
+        // vtk.js's original body follows; renamed so it's left unused.
+        'bool valueWithinScalarRangeAllComponents(vec4 val) {',
+    ]),
+    fragmentFix('vec4 selectedValue;', ['vec4 selectedValue;', '    bool foundInRange = false;']),
+    fragmentFix('selectedValue = getTextureValue(posIS);', [
+        'selectedValue = getTextureValue(posIS);',
+        '      foundInRange = valueWithinScalarRange(selectedValue);',
+    ]),
+    fragmentFix(escapeRegex(MIN_OP), [
+        '#if vtkBlendMode == MINIMUM_INTENSITY_BLEND',
+        '      if (valueWithinScalarRange(currentValue)) {',
+        '        selectedValue = foundInRange ? OP(selectedValue, currentValue) : currentValue;',
+        '        foundInRange = true;',
+        '      }',
+        '#else',
+        `      ${MIN_OP}`,
+        '#endif',
+    ], true),
+    fragmentFix(escapeRegex(MIN_OUT), [
+        '#if vtkBlendMode == MINIMUM_INTENSITY_BLEND',
+        '      gl_FragData[0] = foundInRange',
+        '        ? getColorForValue(selectedValue, selectedPosVC, selectedPosIS)',
+        '        : vec4(0.0);',
+        '#else',
+        `      ${MIN_OUT}`,
+        '#endif',
+    ], true),
+];
+
 export class VolumeRenderer {
 
     private grw: vtkGenericRenderWindow;
@@ -65,6 +140,7 @@ export class VolumeRenderer {
     private rollAnimation?: { total: number; applied: number; start: number };
     private renderMode: RenderMode = 'Composite';
     private shadingRequested = false;
+    private airThreshold = 0;
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -94,23 +170,8 @@ export class VolumeRenderer {
         new ResizeObserver(() => this.grw?.resize()).observe(container);
 
         this.mapper = vtkVolumeMapper.newInstance();
-        // vtk.js 38 bug: the average/additive shader tests `totalWeight` in both modes but only
-        // declares it for Average, so Additive fails to compile. Guard the test per mode.
         (this.mapper.getViewSpecificProperties() as Record<string, unknown>).OpenGL = {
-            ShaderReplacements: [{
-                shaderType: 'Fragment',
-                originalValue: 'if (totalWeight > 0.0) {',
-                replacementValue: [
-                    '',
-                    '#if vtkBlendMode == AVERAGE_INTENSITY_BLEND',
-                    '    if (totalWeight > 0.0) {',
-                    '#else',
-                    '    if (true) {',
-                    '#endif',
-                ],
-                replaceFirst: true,
-                replaceAll: false,
-            }],
+            ShaderReplacements: PROJECTION_SHADER_FIXES,
         };
         this.volume = vtkVolume.newInstance();
         this.volume.setMapper(this.mapper);
@@ -213,8 +274,28 @@ export class VolumeRenderer {
         const [low, high] = study.pet.range;
         applyColor(COLOR_MAPS[0].build([low, high]), this.colorTransferFunction);
         applyOpacity(defaultOpacity([low, high]), this.opacityTransferFunction);
+        this.setAirThreshold(low + DEFAULT_AIR_FRACTION * (high - low), false);
         this.updateComponentWeights();
         this.resetCamera();
+    }
+
+    /**
+     * MinIP, Average and Additive skip samples whose PET value is below this (in PET units),
+     * so the air around the patient doesn't drag the minimum or mean down.
+     */
+    setAirThreshold(value: number, rerender = true): void {
+        this.airThreshold = value;
+        // vtk.js (38.0.9 to 38.3.3) reads ipScalarRange as a fraction of the component's data
+        // range, not in data units, so convert using the PET component of the rendered image.
+        const scalars = this.imageData?.getPointData().getScalars();
+        const [lo, hi] = scalars ? scalars.getRange(this.fused ? 1 : 0) : [0, 1];
+        const fraction = (value - lo) / (hi - lo || 1);
+        this.volume.getProperty().setIpScalarRange(fraction, 1e30);
+        if (rerender) this.render();
+    }
+
+    getAirThreshold(): number {
+        return this.airThreshold;
     }
 
 

@@ -68,6 +68,13 @@
               </select>
             </div>
 
+            <div class="field" id="air-threshold-field" hidden>
+              <div class="field__head">
+                <label for="air-threshold" title="Samples with PET below this are treated as air and skipped by MinIP, Average and Additive.">Ignore PET below</label>
+              </div>
+              <input type="number" id="air-threshold" class="input" step="0.01" />
+            </div>
+
             <div class="field field--inline">
               <label for="ortho" title="Parallel projection: no perspective shrinking, so sizes compare fairly. Turned on automatically for MIP.">Orthographic</label>
               <input type="checkbox" id="ortho" class="switch" />

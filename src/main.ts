@@ -102,8 +102,22 @@ renderModeSelect.onchange = () => {
     }
     shadingCheckbox.disabled = projection;
     shadingCheckbox.title = projection ? `Shading does not apply in ${mode} mode` : '';
+    airThresholdField.hidden = !AIR_SKIPPING_MODES.has(mode);
     renderer.render();
 };
+
+// MinIP, Average and Additive skip "air" samples below this PET value; MIP and Composite ignore it.
+const AIR_SKIPPING_MODES = new Set<RenderMode>(['MinIP', 'Average', 'Additive']);
+const airThresholdField = document.getElementById('air-threshold-field') as HTMLDivElement;
+const airThresholdInput = document.getElementById('air-threshold') as HTMLInputElement;
+airThresholdInput.onchange = () => {
+    const value = airThresholdInput.valueAsNumber;
+    if (Number.isFinite(value)) renderer.setAirThreshold(value);
+    else syncAirThresholdInput();
+};
+function syncAirThresholdInput(): void {
+    airThresholdInput.value = String(Number(renderer.getAirThreshold().toPrecision(3)));
+}
 
 
 // Channel Visibility Logic
@@ -342,6 +356,7 @@ function describeStudy(study: VolumeStudy): string {
 
 function showStudy(study: VolumeStudy): void {
     renderer.setStudy(study);
+    syncAirThresholdInput();
 
     // setStudy resets to the default colour map; keep the user's choice.
     renderer.setColorMap(colorMapSelect.value);
