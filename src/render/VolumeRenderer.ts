@@ -19,7 +19,6 @@ import {
     CT_COLOR_MAPS,
     defaultOpacity,
     defaultCtColor,
-    defaultCtOpacity,
     applyColor,
     applyOpacity,
 } from './transferFunctions';
@@ -34,6 +33,7 @@ import {
 } from '../Tools/orientation_cube';
 import { pickVolumeRay } from '../Tools/hover_probe';
 import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
+import type { RulerViewport } from '../Tools/distance_ruler';
 import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
 
 
@@ -389,6 +389,42 @@ export class VolumeRenderer {
         this.hoverCallback = cb;
     }
 
+    getRulerViewport(): RulerViewport {
+        return {
+            id: '3d',
+            label: '3D',
+            container: this.container,
+            clientToWorld: (x, y) => this.pickWorldAtClient(x, y),
+            worldToLocal: (w) => this.worldToLocal(w),
+            onViewChange: (cb) => {
+                const camSub = this.grw.getRenderer().getActiveCamera().onModified(cb);
+                const ro = new ResizeObserver(cb);
+                ro.observe(this.container);
+                return () => {
+                    camSub?.unsubscribe();
+                    ro.disconnect();
+                };
+            },
+        };
+    }
+
+    private worldToLocal(world: Vec3): [number, number] | null {
+        const rect = this.container.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+
+        const apiRW = this.grw.getApiSpecificRenderWindow();
+        if (!('worldToDisplay' in apiRW)) return null;
+
+        const [fbW, fbH] = apiRW.getSize();
+        if (fbW <= 0 || fbH <= 0) return null;
+
+        const renderer = this.grw.getRenderer();
+        const [dx, dy, dz] = apiRW.worldToDisplay(world[0], world[1], world[2], renderer);
+        if (dz < 0 || dz > 1) return null;
+
+        return [(dx / fbW) * rect.width, (1 - dy / fbH) * rect.height];
+    }
+
     private pickWorldAtClient(clientX: number, clientY: number): Vec3 | null {
         if (!this.study) return null;
         const rect = this.container.getBoundingClientRect();
@@ -460,7 +496,6 @@ export class VolumeRenderer {
     }
 
     setRenderMode(mode: 'MIP' | 'Composite', rerender = true): void {
-        const renderer = this.grw.getRenderer();
         switch (mode) {
             case 'MIP':
                 this.mapper.setBlendMode(BlendMode.MAXIMUM_INTENSITY_BLEND);

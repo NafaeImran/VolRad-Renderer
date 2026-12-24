@@ -15,6 +15,7 @@ import vtkMouseCameraTrackballZoomManipulator from '@kitware/vtk.js/Interaction/
 import { worldBounds, type VolumeGeometry, type VolumeStudy, type Vec3 } from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
 import { clampAlpha } from '../Tools/fusion_blend';
+import type { RulerViewport } from '../Tools/distance_ruler';
 import { CROSSHAIR_COLORS, dominantAxis } from '../Tools/crosshairs';
 
 
@@ -82,6 +83,7 @@ class SliceView {
     private needsFit = true;
     private renderQueued = false;
     private hoverCallback?: (world: Vec3 | null) => void;
+    private viewChangeCallbacks: Array<() => void> = [];
     private readonly pane: HTMLElement;
     private readonly crosshairCanvas: HTMLCanvasElement;
     private cursorWorld: Vec3 | null = null;
@@ -271,6 +273,7 @@ class SliceView {
         this.slider.value = String(this.index);
         this.readout.textContent =
             `${this.index + 1} / ${this.count} · ${this.cfg.axisName} ${pos.toFixed(1)} mm`;
+        for (const cb of this.viewChangeCallbacks) cb();
         this.requestRender();
     }
 
@@ -341,6 +344,31 @@ class SliceView {
         const axis = this.cfg.axis;
         const idx = Math.round((pos[axis] - this.bounds[2 * axis]) / this.step);
         this.setIndex(idx);
+    }
+
+    toRulerViewport(): RulerViewport {
+        return {
+            id: this.orientation,
+            label: this.cfg.label,
+            container: this.container,
+            clientToWorld: (x, y) => (this.hasStudy ? this.clientToWorld(x, y) : null),
+            worldToLocal: (w) => (this.hasStudy ? this.worldToScreen(w) : null),
+            isWorldOnSlice: (w) => {
+                const pos = this.bounds[2 * this.cfg.axis] + this.index * this.step;
+                return Math.abs(w[this.cfg.axis] - pos) <= this.step * 1.5;
+            },
+            onViewChange: (cb) => {
+                this.viewChangeCallbacks.push(cb);
+                const camSub = this.base.getActiveCamera().onModified(cb);
+                const ro = new ResizeObserver(cb);
+                ro.observe(this.container);
+                return () => {
+                    this.viewChangeCallbacks = this.viewChangeCallbacks.filter((c) => c !== cb);
+                    camSub?.unsubscribe();
+                    ro.disconnect();
+                };
+            },
+        };
     }
 
     private worldToScreen(world: Vec3): [number, number] | null {
@@ -573,6 +601,10 @@ export class MprViews {
         this.crosshairsEnabled = enabled;
         for (const v of this.views) v.setCrosshairsEnabled(enabled);
         if (!enabled) this.cursorWorldPos = null;
+    }
+
+    getRulerViewports(): RulerViewport[] {
+        return this.views.map((v) => v.toRulerViewport());
     }
 
     /**

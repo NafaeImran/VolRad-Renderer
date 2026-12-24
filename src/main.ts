@@ -15,6 +15,7 @@ import { MprViews, type MprOrientation, type MprPaneElements } from './render/Mp
 import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_bar';
 import { createSeriesPickerControl } from './Tools/series_picker';
 import { createHoverProbeControl } from './Tools/hover_probe';
+import { createDistanceRulerTool } from './Tools/distance_ruler';
 import { createSuvRangeControl } from './Tools/suv_range';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
@@ -249,6 +250,20 @@ cropHandlesCheckbox.onchange = () => renderer.setCropHandlesVisible(cropHandlesC
 cropResetButton.onclick = () => renderer.resetCrop();
 
 
+// 2D / 3D Distance Ruler Logic
+const rulerActiveCheckbox = document.getElementById('ruler-active') as HTMLInputElement;
+const rulerListEl = document.getElementById('ruler-list')!;
+const rulerClearButton = document.getElementById('ruler-clear') as HTMLButtonElement;
+const rulerHintEl = document.getElementById('ruler-hint')!;
+const distanceRuler = createDistanceRulerTool(
+    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
+    rulerListEl,
+    rulerClearButton,
+    rulerHintEl
+);
+rulerActiveCheckbox.onchange = () => distanceRuler.setActive(rulerActiveCheckbox.checked);
+
+
 // Study display: shared by the test volume and real DICOM data
 let opacityEditor: OpacityEditor | undefined;
 let ctOpacityEditor: OpacityEditor | undefined;
@@ -386,6 +401,7 @@ function showStudy(study: VolumeStudy): void {
 
     infoEl.textContent = describeStudy(study);
     hoverProbe.clear();
+    distanceRuler.clear();
     updateScalarBar();
     renderer.render();
 }
@@ -403,6 +419,7 @@ loadTestButton.onclick = () => {
 // DICOM folder button -> hidden folder picker -> Loader -> renderer
 const loadDicomButton = document.getElementById('load-dicom') as HTMLButtonElement;
 const dicomInput = document.getElementById('dicom-input') as HTMLInputElement;
+dicomInput.webkitdirectory = true;
 
 loadDicomButton.onclick = () => dicomInput.click();
 
