@@ -52,6 +52,7 @@ export class VolumeRenderer {
     private study?: VolumeStudy;
     private currentCmap?: string;
     private currentCtCmap = CT_COLOR_MAPS[0].name;
+    private petDisplayRange?: [number, number];
     private ctWindow = CT_WL_PRESETS[0].window;
     private ctLevel = CT_WL_PRESETS[0].level;
     private fused = false;
@@ -216,9 +217,26 @@ export class VolumeRenderer {
         return this.ctOpacityTransferFunction;
     }
 
-    
+
     getStudy(): VolumeStudy | undefined {
         return this.study;
+    }
+
+    private effectivePetRange(): [number, number] {
+        return this.petDisplayRange ?? this.study?.pet.range ?? [0, 1];
+    }
+
+    setPetDisplayRange(range: [number, number], rerender = true): void {
+        this.petDisplayRange = range;
+        const r = this.effectivePetRange();
+        const cmap = COLOR_MAPS.find((p) => p.name === this.currentCmap) ?? COLOR_MAPS[0];
+        applyColor(cmap.build(r), this.colorTransferFunction);
+        applyOpacity(defaultOpacity(r), this.opacityTransferFunction);
+        if (rerender) this.render();
+    }
+
+    getPetDisplayRange(): [number, number] {
+        return this.effectivePetRange();
     }
 
     resetCamera() {

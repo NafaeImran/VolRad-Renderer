@@ -17,7 +17,9 @@ export function createOpacityEditor(
     otf: vtkPiecewiseFunction,
     onChange: () => void,
     initialGaussian: GaussianSpec = [0.6, 0.8, 0.3, 0.0, 0.0],
+    displayRange?: [number, number],
 ): OpacityEditor {
+    const effectiveRange = displayRange ?? channel.range;
     const widget = vtkPiecewiseGaussianWidget.newInstance({numberOfBins: 256, size: [326, 150]});
 
     widget.updateStyle({
@@ -38,11 +40,11 @@ export function createOpacityEditor(
     widget.bindMouseListeners();
 
     widget.onOpacityChange(() => {
-        widget.applyOpacity(otf, channel.range);
+        widget.applyOpacity(otf, effectiveRange);
         onChange();
     });
 
-    widget.applyOpacity(otf, channel.range);
+    widget.applyOpacity(otf, effectiveRange);
     onChange();
 
     return {

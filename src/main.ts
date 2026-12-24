@@ -15,6 +15,7 @@ import { MprViews, type MprOrientation, type MprPaneElements } from './render/Mp
 import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_bar';
 import { createSeriesPickerControl } from './Tools/series_picker';
 import { createHoverProbeControl } from './Tools/hover_probe';
+import { createSuvRangeControl } from './Tools/suv_range';
 import type { AxisView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 
@@ -61,6 +62,24 @@ for (const c of CT_COLOR_MAPS)
     ctColorMapSelect.add(new Option(c.name, c.name));
 ctColorMapSelect.value = CT_COLOR_MAPS[0].name;
 ctColorMapSelect.onchange = () => {renderer.setCtColorMap(ctColorMapSelect.value); ctOpacityEditor?.refresh(); updateScalarBar(); renderer.render();};
+
+
+// PET SUV Range Rescaling Logic
+const suvPresetSelect = document.getElementById('suv-preset') as HTMLSelectElement;
+const suvMinInput = document.getElementById('suv-min') as HTMLInputElement;
+const suvMaxInput = document.getElementById('suv-max') as HTMLInputElement;
+const suvRange = createSuvRangeControl(
+    suvPresetSelect,
+    suvMinInput,
+    suvMaxInput,
+    (displayRange) => {
+        renderer.setPetDisplayRange(displayRange, false);
+        mpr.setPetDisplayRange(displayRange);
+        rebuildOpacityEditor();
+        updateScalarBar();
+        renderer.render();
+    }
+);
 
 
 // Renderer Logic
@@ -182,6 +201,21 @@ let opacityEditor: OpacityEditor | undefined;
 let ctOpacityEditor: OpacityEditor | undefined;
 let activeDicomFolder: ParsedDicomFolder | null = null;
 
+function rebuildOpacityEditor(): void {
+    const study = renderer.getStudy();
+    if (!study) return;
+    opacityEditor?.dispose();
+    opacityEditor = createOpacityEditor(
+        opacityEditorEl,
+        study.pet,
+        renderer.getColorTransferFunction()!,
+        renderer.getOpacityTransferFunction()!,
+        () => renderer.render(),
+        undefined,
+        renderer.getPetDisplayRange()
+    );
+}
+
 // Series Picker Logic
 const seriesCardEl = document.getElementById('series-card')!;
 const petSeriesSelect = document.getElementById('pet-series') as HTMLSelectElement;
@@ -217,7 +251,7 @@ function updateScalarBar(): void {
         {
             title: 'PET',
             units: study.pet.units,
-            range: study.pet.range,
+            range: renderer.getPetDisplayRange(),
             ctf: petCtf,
             visible: showPetCheckbox.checked,
         },
@@ -271,14 +305,8 @@ function showStudy(study: VolumeStudy): void {
     renderer.setCtVisible(ctAvailable, false);
     renderer.setFusionAlpha(fusionBlend.getAlpha(), false);
 
-    opacityEditor?.dispose();
-    opacityEditor = createOpacityEditor(
-        opacityEditorEl,
-        study.pet,
-        renderer.getColorTransferFunction()!,
-        renderer.getOpacityTransferFunction()!,
-        () => renderer.render()
-    );
+    suvRange.setVolumeBounds(study.pet.range);
+    rebuildOpacityEditor();
 
     ctOpacityEditor?.dispose();
     ctOpacityEditor = undefined;
