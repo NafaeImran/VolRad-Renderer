@@ -34,6 +34,7 @@ import {
 } from '../Tools/orientation_cube';
 import { pickVolumeRay } from '../Tools/hover_probe';
 import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
+import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
 
 
 export class VolumeRenderer {
@@ -44,6 +45,8 @@ export class VolumeRenderer {
     private volume: vtkVolume;
     private orientationCube: OrientationCube;
     private croppingBox: CroppingBoxTool;
+    private clippingPlane: ClippingPlaneTool;
+    private cutFaceImages: vtkImageData[] = [];
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -98,6 +101,11 @@ export class VolumeRenderer {
             this.mapper,
             () => this.render()
         );
+        this.clippingPlane = createClippingPlane(
+            this.grw.getRenderer(),
+            this.mapper,
+            () => this.render()
+        );
 
         //ray-probe the 3D volume on mouse hover (skip while dragging camera)
         container.addEventListener('pointermove', (e) => {
@@ -120,8 +128,22 @@ export class VolumeRenderer {
         this.imageData?.delete();
         this.imageData = newImage;
         this.croppingBox.setImage(newImage);
+        this.clippingPlane.setImage(newImage);
 
         const minSpacing = Math.min(...study.pet.geometry.spacing);
+
+        // The cut face reslices each channel on its own grid; the fused image can't be reused for that.
+        for (const img of this.cutFaceImages) img.delete();
+        const petFaceImage = this.fused ? toImageData(study.pet) : newImage;
+        const ctFaceImage = this.fused && study.ct ? toImageData(study.ct) : undefined;
+        this.cutFaceImages = this.fused ? [petFaceImage, ...(ctFaceImage ? [ctFaceImage] : [])] : [];
+        this.clippingPlane.setCutFaceSources({
+            petImage: petFaceImage,
+            petColor: this.colorTransferFunction,
+            ctImage: ctFaceImage,
+            ctColor: this.ctColorTransferFunction,
+            spacing: Math.min(minSpacing, ...(study.ct?.geometry.spacing ?? [])),
+        });
         this.mapper.setSampleDistance(minSpacing * 0.5);
 
         const prop = this.volume.getProperty();
@@ -281,6 +303,26 @@ export class VolumeRenderer {
 
     resetCrop(): void {
         this.croppingBox.reset();
+    }
+
+    setClipPlaneEnabled(enabled: boolean): void {
+        this.clippingPlane.setEnabled(enabled);
+    }
+
+    setClipPlaneFlipped(flipped: boolean): void {
+        this.clippingPlane.setFlipped(flipped);
+    }
+
+    setClipPlaneHandlesVisible(visible: boolean): void {
+        this.clippingPlane.setHandlesVisible(visible);
+    }
+
+    snapClipPlane(axis: SnapAxis): void {
+        this.clippingPlane.snapToAxis(axis);
+    }
+
+    resetClipPlane(): void {
+        this.clippingPlane.reset();
     }
 
     onHover(cb: (world: Vec3 | null) => void): void {

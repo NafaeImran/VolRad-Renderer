@@ -329,6 +329,10 @@ button { cursor: pointer; }
 .field__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .field__value { font-size: var(--fs-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
 
+/* ---------- Button row (e.g. axis snap buttons) ---------- */
+.btn-row { display: flex; gap: 8px; }
+.btn-row .btn { flex: 1; }
+
 /* ---------- Range slider ---------- */
 .range {
   width: 100%;
