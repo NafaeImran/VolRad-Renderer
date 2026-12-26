@@ -5,7 +5,17 @@ export interface ColorMapOptions {
     logScale: boolean;
 }
 
+/** Everything the user can edit, so a temporary look can be undone exactly. */
+export interface ColorMapEditorState {
+    presetName: string;
+    stops: ColorStop[];
+    invert: boolean;
+    logScale: boolean;
+}
+
 export interface ColorMapEditorControl {
+    getState(): ColorMapEditorState;
+    setState(state: ColorMapEditorState): void;
     loadPreset(name: string, notify?: boolean): void;
     setRange(range: [number, number], units: string): void;
     buildPoints(range: [number, number]): ColorPoint[];
@@ -324,6 +334,16 @@ export function createColorMapEditorControl(
     syncUI();
 
     return {
+        getState: () => ({ presetName, stops: stops.map((s) => ({ ...s })), invert, logScale }),
+        setState(state: ColorMapEditorState) {
+            presetName = state.presetName;
+            stops = state.stops.map((s) => ({ ...s }));
+            selectedIndex = 0;
+            invert = invertCheckbox.checked = state.invert;
+            logScale = logCheckbox.checked = state.logScale;
+            syncUI();
+            onChange();
+        },
         loadPreset(name: string, notify = true) {
             const preset = COLOR_MAPS.find((p) => p.name === name);
             if (!preset) return;

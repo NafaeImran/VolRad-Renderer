@@ -7,6 +7,8 @@ export interface OpacityEditor {
     refresh(): void;
     /** Re-map the edited curve onto a new scalar range, keeping the user's Gaussians. */
     setRange(range: [number, number]): void;
+    /** true: full opacity over the whole range, so a MIP shows the plain colour map. false: put the previous curve back. */
+    setFlat(flat: boolean): void;
     dispose(): void;
 }
 
@@ -49,6 +51,8 @@ export function createOpacityEditor(
     widget.applyOpacity(otf, effectiveRange);
     onChange();
 
+    let curveBeforeFlat: ReturnType<typeof widget.getGaussians> | undefined;
+
     return {
         refresh() {
             widget.render();
@@ -57,6 +61,16 @@ export function createOpacityEditor(
             effectiveRange = range;
             widget.applyOpacity(otf, effectiveRange);
             onChange();
+        },
+        setFlat(flat: boolean) {
+            if (flat) {
+                curveBeforeFlat ??= widget.getGaussians().map((g) => ({ ...g }));
+                widget.setGaussians([{ position: 0.5, height: 1, width: 1, xBias: 0, yBias: 2 }]);
+            } else if (curveBeforeFlat) {
+                widget.setGaussians(curveBeforeFlat);
+                curveBeforeFlat = undefined;
+            }
+            widget.render();
         },
         dispose() {
             // No widget.delete(): it wipes the widget's state while its histogram workers may still be
