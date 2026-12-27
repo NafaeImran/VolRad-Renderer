@@ -1,5 +1,6 @@
 import type { Vec3 } from '../volume/VolumeStudy';
 import type { RulerViewId, RulerViewport } from './distance_ruler';
+import type { MeasureTool, MeasureToolEvents } from './measurements';
 
 export type AnglePointKey = 'a' | 'v' | 'c';
 
@@ -11,14 +12,6 @@ export interface AngleMeasurement {
     c: Vec3;
     viewId: RulerViewId;
     viewLabel: string;
-}
-
-export interface AngleTool {
-    setActive(active: boolean): void;
-    isActive(): boolean;
-    clear(): void;
-    redraw(): void;
-    getMeasurements(): readonly AngleMeasurement[];
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -62,15 +55,14 @@ type Draft = {
 /** 3-point angle protractor across the 3D view and the MPR slices. */
 export function createAngleTool(
     viewports: RulerViewport[],
-    listEl: HTMLElement,
-    clearBtn: HTMLButtonElement,
-    hintEl: HTMLElement
-): AngleTool {
+    events: MeasureToolEvents
+): MeasureTool {
     let active = false;
     let nextId = 1;
     let measurements: AngleMeasurement[] = [];
     let draft: Draft | null = null;
     let dragging: { id: number; key: AnglePointKey; viewId: RulerViewId } | null = null;
+    let selectedId: number | null = null;
     let redrawQueued = false;
 
     const overlays = new Map<RulerViewId, SVGSVGElement>();
@@ -82,41 +74,10 @@ export function createAngleTool(
     }
 
     const updateHint = () => {
-        if (!active) hintEl.textContent = 'Turn on, then click start, vertex and end to measure an angle';
-        else if (draft && !draft.v) hintEl.textContent = `Click the vertex in ${draft.viewLabel} (Esc to cancel)`;
-        else if (draft) hintEl.textContent = `Click the end point in ${draft.viewLabel} (Esc to cancel)`;
-        else hintEl.textContent = 'Click start, vertex, end · drag any point to adjust';
-    };
-
-    const renderList = () => {
-        clearBtn.disabled = measurements.length === 0;
-        listEl.innerHTML = '';
-        if (measurements.length === 0) {
-            const empty = document.createElement('p');
-            empty.className = 'ruler-list__empty';
-            empty.textContent = 'No angles yet';
-            listEl.appendChild(empty);
-            return;
-        }
-        for (const m of measurements) {
-            const row = document.createElement('div');
-            row.className = 'ruler-list__item';
-            const label = document.createElement('span');
-            label.className = 'ruler-list__text';
-            label.textContent = `#${m.id} · ${formatAngle(angleDegrees(m.a, m.v, m.c))} · ${m.viewLabel}`;
-            const del = document.createElement('button');
-            del.type = 'button';
-            del.className = 'ruler-list__del';
-            del.title = 'Delete angle';
-            del.textContent = '×';
-            del.onclick = () => {
-                measurements = measurements.filter((item) => item.id !== m.id);
-                renderList();
-                scheduleRedraw();
-            };
-            row.append(label, del);
-            listEl.appendChild(row);
-        }
+        if (!active) return;
+        if (draft && !draft.v) events.onHint(`Click the vertex in ${draft.viewLabel} (Esc to cancel)`);
+        else if (draft) events.onHint(`Click the end of the second arm in ${draft.viewLabel} (Esc to cancel)`);
+        else events.onHint('Click three points: arm, vertex, arm · drag any point to adjust');
     };
 
     /** Both arms, an arc at the vertex on the smaller side, and the angle label beside it. */
@@ -127,10 +88,11 @@ export function createAngleTool(
         pc: [number, number] | null,
         deg: number,
         isDraft: boolean,
-        dimmed: boolean
+        dimmed: boolean,
+        selected = false
     ) => {
         const g = svgEl('g', {
-            class: `angle-item${isDraft ? ' angle-item--draft' : ''}${dimmed ? ' ruler-item--dim' : ''}`,
+            class: `angle-item${isDraft ? ' angle-item--draft' : ''}${dimmed ? ' ruler-item--dim' : ''}${selected ? ' angle-item--selected' : ''}`,
         });
         const arm = (p: [number, number]) => {
             g.appendChild(svgEl('line', { x1: pv[0], y1: pv[1], x2: p[0], y2: p[1], class: 'ruler-line__halo' }));
@@ -190,7 +152,7 @@ export function createAngleTool(
                 const pv = vp.worldToLocal(m.v);
                 const pc = vp.worldToLocal(m.c);
                 if (!pa || !pv || !pc) continue;
-                drawAngle(svg, pa, pv, pc, angleDegrees(m.a, m.v, m.c), false, dimmed);
+                drawAngle(svg, pa, pv, pc, angleDegrees(m.a, m.v, m.c), false, dimmed, m.id === selectedId);
             }
 
             if (draft && draft.viewId === vp.id) {
@@ -230,7 +192,7 @@ export function createAngleTool(
         vp.onViewChange(scheduleRedraw);
 
         vp.container.addEventListener('pointerdown', (e) => {
-            if (!active || e.button !== 0 || e.shiftKey) return;
+            if (!active || e.button !== 0 || e.shiftKey || e.altKey) return;
             e.preventDefault();
             e.stopPropagation();
 
@@ -239,6 +201,7 @@ export function createAngleTool(
                 if (hit) {
                     dragging = { ...hit, viewId: vp.id };
                     vp.container.setPointerCapture(e.pointerId);
+                    events.onSelect(hit.id);
                     return;
                 }
             }
@@ -252,8 +215,9 @@ export function createAngleTool(
             } else if (!draft.v) {
                 if (dist(draft.a, world) > 0.1) draft.v = world;
             } else if (dist(draft.v, world) > 0.1) {
+                const id = nextId++;
                 measurements.push({
-                    id: nextId++,
+                    id,
                     a: draft.a,
                     v: draft.v,
                     c: world,
@@ -261,7 +225,8 @@ export function createAngleTool(
                     viewLabel: draft.viewLabel,
                 });
                 draft = null;
-                renderList();
+                events.onChange();
+                events.onSelect(id);
             }
             updateHint();
             scheduleRedraw();
@@ -276,7 +241,7 @@ export function createAngleTool(
                 const m = measurements.find((item) => item.id === dragging!.id);
                 if (world && m) {
                     m[dragging.key] = world;
-                    renderList();
+                    events.onChange();
                     scheduleRedraw();
                 }
                 return;
@@ -299,27 +264,6 @@ export function createAngleTool(
         }, { capture: true });
     }
 
-    window.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && draft) {
-            draft = null;
-            updateHint();
-            scheduleRedraw();
-        }
-    });
-
-    const clear = () => {
-        measurements = [];
-        draft = null;
-        dragging = null;
-        renderList();
-        updateHint();
-        scheduleRedraw();
-    };
-    clearBtn.onclick = clear;
-
-    renderList();
-    updateHint();
-
     return {
         setActive(next) {
             active = next;
@@ -331,9 +275,35 @@ export function createAngleTool(
             updateHint();
             scheduleRedraw();
         },
-        isActive: () => active,
-        clear,
-        redraw: scheduleRedraw,
-        getMeasurements: () => measurements,
+        cancelDraft() {
+            if (!draft) return false;
+            draft = null;
+            updateHint();
+            scheduleRedraw();
+            return true;
+        },
+        getItems: () => measurements.map((m) => ({
+            id: m.id,
+            name: `Angle ${m.id} · ${m.viewLabel}`,
+            value: formatAngle(angleDegrees(m.a, m.v, m.c)),
+        })),
+        select(id) {
+            selectedId = id;
+            scheduleRedraw();
+        },
+        remove(id) {
+            measurements = measurements.filter((m) => m.id !== id);
+            events.onChange();
+            scheduleRedraw();
+        },
+        clear() {
+            measurements = [];
+            draft = null;
+            dragging = null;
+            nextId = 1;
+            events.onChange();
+            updateHint();
+            scheduleRedraw();
+        },
     };
 }

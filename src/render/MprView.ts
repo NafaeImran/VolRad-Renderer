@@ -159,12 +159,20 @@ class SliceView {
 
         this.base.getActiveCamera().setParallelProjection(true);
 
-        // Left drag pans, right drag (or Shift + left drag) zooms. The wheel scrolls slices (handled below).
+        // Like the 3D view: middle drag pans, the wheel zooms. With no tool active the left button pans too,
+        // and right drag (or Shift + left drag) zooms. Shift + wheel scrolls slices (handled below).
         const style = vtkInteractorStyleManipulator.newInstance();
         style.addMouseManipulator(vtkMouseCameraTrackballPanManipulator.newInstance({ button: 1 }));
         style.addMouseManipulator(vtkMouseCameraTrackballPanManipulator.newInstance({ button: 2 }));
         style.addMouseManipulator(vtkMouseCameraTrackballZoomManipulator.newInstance({ button: 3 }));
         style.addMouseManipulator(vtkMouseCameraTrackballZoomManipulator.newInstance({ button: 1, shift: true }));
+        style.addMouseManipulator(vtkMouseCameraTrackballZoomManipulator.newInstance({ button: 3, alt: true }));
+        for (const control of [false, true]) {
+            // Pinching a trackpad arrives as Ctrl + wheel.
+            style.addMouseManipulator(
+                vtkMouseCameraTrackballZoomManipulator.newInstance({ dragEnabled: false, scrollEnabled: true, control })
+            );
+        }
         this.grw.getInteractor().setInteractorStyle(style);
 
         this.plane.setNormal(...ORIENTATIONS[orientation].dop.map(Math.abs) as Vec3);
@@ -182,14 +190,17 @@ class SliceView {
         this.petSlice.getProperty().setRGBTransferFunction(0, petColor);
         this.petSlice.getProperty().setPiecewiseFunction(0, petOpacity);
 
-        // Mouse wheel = next/previous slice. Captured on the pane so vtk's own wheel zoom never sees it.
+        // Shift + wheel, or the wheel over the slice bar = next/previous slice. Captured on the pane so
+        // vtk's wheel zoom never sees it.
         pane.addEventListener(
             'wheel',
             (e) => {
-                if (!this.hasStudy) return;
+                const overSliceBar = (e.target as HTMLElement).closest('.pane__foot') !== null;
+                if (!this.hasStudy || !(e.shiftKey || overSliceBar)) return;
                 e.preventDefault();
                 e.stopPropagation();
-                this.setIndex(this.index + (e.deltaY > 0 ? -1 : 1));
+                // Browsers may report Shift + wheel as a horizontal scroll.
+                this.setIndex(this.index + ((e.deltaY || e.deltaX) > 0 ? -1 : 1));
             },
             { capture: true, passive: false }
         );

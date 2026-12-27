@@ -38,6 +38,8 @@ export interface ClippingPlaneTool {
     setFlipped(flipped: boolean): void;
     setHandlesVisible(visible: boolean): void;
     snapToAxis(axis: SnapAxis): void;
+    /** The axis the plane's normal lies along, or null when it is tilted. */
+    getAxis(): SnapAxis | null;
     reset(): void;
     isEnabled(): boolean;
     isFlipped(): boolean;
@@ -287,6 +289,14 @@ export function createClippingPlane(
             flipped = false;
             syncPlane();
             if (enabled) onChange();
+        },
+
+        getAxis() {
+            const n = widget?.getWidgetState().getNormal() as Vec3 | undefined;
+            if (!n) return 'Z';
+            const length = Math.hypot(...n) || 1;
+            const i = n.findIndex((c) => Math.abs(c) / length > 0.9999);
+            return i < 0 ? null : (['X', 'Y', 'Z'] as const)[i];
         },
 
         isEnabled: () => enabled,

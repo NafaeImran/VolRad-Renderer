@@ -4,6 +4,8 @@ export interface SeriesPickerControl {
     setFolder(folder: ParsedDicomFolder | null): void;
     getSelectedPetUID(): string | undefined;
     getSelectedCtUID(): string | undefined;
+    /** The chosen PET and CT have different frames of reference, so they may not line up. */
+    hasFrameMismatch(): boolean;
 }
 
 const NO_CT_VALUE = '';
@@ -22,7 +24,7 @@ function formatCtOption(ct: SeriesInfo, pet: SeriesInfo): string {
 
 //wire up the PET/CT series dropdowns and alignment status readout
 export function createSeriesPickerControl(
-    cardEl: HTMLElement,
+    fieldsEl: HTMLElement,
     petSelect: HTMLSelectElement,
     ctSelect: HTMLSelectElement,
     statusEl: HTMLElement,
@@ -103,7 +105,7 @@ export function createSeriesPickerControl(
                 petSelect.innerHTML = '';
                 ctSelect.innerHTML = '';
                 statusEl.textContent = '';
-                cardEl.hidden = true;
+                fieldsEl.hidden = true;
                 return;
             }
 
@@ -115,15 +117,14 @@ export function createSeriesPickerControl(
                 petSelect.add(new Option(formatPetOption(pet), pet.seriesUID));
             }
             petSelect.value = selectedPetUID;
-            petSelect.disabled = folder.petSeries.length <= 1;
 
             populateCtOptions();
-            ctSelect.disabled = folder.ctSeries.length === 0;
 
             updateStatus();
-            cardEl.hidden = false;
+            fieldsEl.hidden = false;
         },
         getSelectedPetUID: () => selectedPetUID,
         getSelectedCtUID: () => selectedCtUID,
+        hasFrameMismatch: () => statusEl.classList.contains('series-status--warn'),
     };
 }

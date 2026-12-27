@@ -374,6 +374,7 @@ export function createIsosurfacePanel(els: IsosurfacePanelElements, tool: Isosur
         color.className = 'iso-item__color';
         color.value = c.color;
         color.title = 'Surface colour';
+        color.setAttribute('aria-label', `Colour of ${c.channel} ${formatValue(c.value, c.units)}`);
         color.oninput = () => tool.update(c.id, { color: color.value });
 
         const label = document.createElement('span');
@@ -388,12 +389,14 @@ export function createIsosurfacePanel(els: IsosurfacePanelElements, tool: Isosur
         visible.className = 'switch switch--sm';
         visible.checked = c.visible;
         visible.title = 'Show surface';
+        visible.setAttribute('aria-label', `Show ${c.channel} ${formatValue(c.value, c.units)}`);
         visible.onchange = () => tool.update(c.id, { visible: visible.checked });
 
         const del = document.createElement('button');
         del.type = 'button';
         del.className = 'ruler-list__del';
         del.title = 'Delete surface';
+        del.setAttribute('aria-label', `Delete ${c.channel} ${formatValue(c.value, c.units)}`);
         del.textContent = '×';
         del.onclick = () => {
             tool.remove(c.id);
@@ -413,6 +416,7 @@ export function createIsosurfacePanel(els: IsosurfacePanelElements, tool: Isosur
         opacity.step = '0.05';
         opacity.value = String(c.opacity);
         opacity.title = 'Opacity';
+        opacity.setAttribute('aria-label', 'Surface opacity');
         opacity.oninput = () => tool.update(c.id, { opacity: Number(opacity.value) });
 
         const wireLabel = document.createElement('label');
