@@ -1,8 +1,5 @@
 import type { Vec3, VolumeChannel, VolumeStudy } from '../volume/VolumeStudy';
 import type { RulerViewId, RulerViewport } from './distance_ruler';
-import type { MeasureTool, MeasureToolEvents } from './measurements';
-import { uniqueIds, type SavedVoi } from '../state/serialization';
-import type { Choice, SliderField } from '../ui/controls';
 
 export type VoiShape = 'sphere' | 'box';
 
@@ -39,11 +36,12 @@ export interface VoiStatsResult {
     ct?: CtVoiStats;
 }
 
-export interface VoiToolControl extends MeasureTool {
+export interface VoiToolControl {
+    setActive(active: boolean): void;
+    isActive(): boolean;
     setStudy(study: VolumeStudy | undefined): void;
-    getMeasurements(): SavedVoi[];
-    /** Replaces all VOIs. */
-    setMeasurements(items: SavedVoi[]): void;
+    clear(): void;
+    redraw(): void;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -327,22 +325,28 @@ function makeCircleRing(center: Vec3, radius: number, axisA: 0 | 1 | 2, axisB: 0
 //create the interactive 3D VOI placement, overlay, and SUV statistics controller
 export function createVoiTool(
     viewports: RulerViewport[],
-    shapeChoice: Choice<VoiShape>,
-    radiusField: SliderField,
+    shapeSelect: HTMLSelectElement,
+    radiusSlider: HTMLInputElement,
+    radiusReadout: HTMLElement,
+    listEl: HTMLElement,
     statsEl: HTMLElement,
-    events: MeasureToolEvents
+    clearBtn: HTMLButtonElement,
+    hintEl: HTMLElement
 ): VoiToolControl {
+    shapeSelect.innerHTML = '';
+    shapeSelect.add(new Option('Sphere', 'sphere'));
+    shapeSelect.add(new Option('Box (Cube)', 'box'));
+    shapeSelect.value = 'sphere';
+
     let study: VolumeStudy | undefined;
     let active = false;
     let shape: VoiShape = 'sphere';
-    let radiusMm = radiusField.value;
+    let radiusMm = 20;
     let nextId = 1;
     let vois: VoiItem[] = [];
     let selectedId: number | null = null;
     let dragging: { id: number; viewId: RulerViewId } | null = null;
     let redrawQueued = false;
-    //stats are slow on large volumes, so keep them until the VOI changes
-    const statsCache = new Map<number, VoiStatsResult>();
 
     const overlays = new Map<RulerViewId, SVGSVGElement>();
     for (const vp of viewports) {
@@ -354,29 +358,20 @@ export function createVoiTool(
 
     const fmtSuv = (v: number, units: string) => (units === 'Bq/ml' ? Math.round(v).toString() : v.toFixed(2));
 
-    const statsOf = (v: VoiItem): VoiStatsResult | null => {
-        if (!study) return null;
-        let stats = statsCache.get(v.id);
-        if (!stats) {
-            stats = computeVoiStats(study, v, 40);
-            statsCache.set(v.id, stats);
-        }
-        return stats;
-    };
-
     const updateHint = () => {
-        if (active) events.onHint('Click to place a VOI · drag its centre dot to move it');
+        hintEl.textContent = active
+            ? 'Click a lesion in 2D or 3D to place VOI · drag center dot to move'
+            : 'Toggle on to place spherical or box VOIs and compute SUV stats';
     };
 
     const renderStats = () => {
         const sel = vois.find((v) => v.id === selectedId);
-        const stats = sel && statsOf(sel);
-        if (!sel || !stats) {
+        if (!study || !sel) {
             statsEl.innerHTML = '';
             return;
         }
 
-        const { pet, ct } = stats;
+        const { pet, ct } = computeVoiStats(study, sel, 40);
         const u = pet.units;
         const rows: Array<[string, string]> = [
             ['SUVmax', `${fmtSuv(pet.suvMax, u)} ${u}`],
@@ -408,12 +403,53 @@ export function createVoiTool(
         }
     };
 
-    //a VOI was added, edited or removed
-    const changed = (id?: number) => {
-        if (id !== undefined) statsCache.delete(id);
+    const renderList = () => {
+        clearBtn.disabled = vois.length === 0;
+        listEl.innerHTML = '';
+        if (vois.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'ruler-list__empty';
+            empty.textContent = 'No VOIs placed';
+            listEl.appendChild(empty);
+            renderStats();
+            return;
+        }
+
+        for (const v of vois) {
+            const row = document.createElement('div');
+            row.className = `ruler-list__item${v.id === selectedId ? ' voi-list__item--selected' : ''}`;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'voi-list__select';
+            btn.textContent = `${v.name} · ${v.shape} · ${v.radiusMm} mm`;
+            btn.onclick = () => {
+                selectedId = v.id;
+                shape = v.shape;
+                radiusMm = v.radiusMm;
+                shapeSelect.value = shape;
+                radiusSlider.value = String(radiusMm);
+                radiusReadout.textContent = `${radiusMm} mm`;
+                renderList();
+                scheduleRedraw();
+            };
+
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'ruler-list__del';
+            del.title = 'Delete VOI';
+            del.textContent = '×';
+            del.onclick = () => {
+                vois = vois.filter((item) => item.id !== v.id);
+                if (selectedId === v.id) selectedId = vois[vois.length - 1]?.id ?? null;
+                renderList();
+                scheduleRedraw();
+            };
+
+            row.append(btn, del);
+            listEl.appendChild(row);
+        }
         renderStats();
-        events.onChange();
-        scheduleRedraw();
     };
 
     //draw 3D wireframe (or exact 2D slice cross-section) for each VOI
@@ -532,15 +568,17 @@ export function createVoiTool(
         vp.container.addEventListener(
             'pointerdown',
             (e) => {
-                if (!active || e.button !== 0 || e.shiftKey || e.altKey) return;
+                if (!active || e.button !== 0 || e.shiftKey) return;
                 e.preventDefault();
                 e.stopPropagation();
 
                 const hitId = hitTestCenter(vp, e.clientX, e.clientY);
                 if (hitId !== null) {
-                    events.onSelect(hitId);
+                    selectedId = hitId;
                     dragging = { id: hitId, viewId: vp.id };
                     vp.container.setPointerCapture(e.pointerId);
+                    renderList();
+                    scheduleRedraw();
                     return;
                 }
 
@@ -548,9 +586,10 @@ export function createVoiTool(
                 if (!world) return;
 
                 const id = nextId++;
-                vois.push({ id, name: `VOI ${id}`, shape, center: world, radiusMm });
-                changed(id);
-                events.onSelect(id);
+                vois.push({ id, name: `VOI #${id}`, shape, center: world, radiusMm });
+                selectedId = id;
+                renderList();
+                scheduleRedraw();
             },
             { capture: true }
         );
@@ -566,7 +605,8 @@ export function createVoiTool(
                 const item = vois.find((v) => v.id === dragging!.id);
                 if (item) {
                     item.center = world;
-                    changed(item.id);
+                    renderStats();
+                    scheduleRedraw();
                 }
             },
             { capture: true }
@@ -588,69 +628,66 @@ export function createVoiTool(
         );
     }
 
-    const editSelected = (edit: (v: VoiItem) => void) => {
+    shapeSelect.addEventListener('change', () => {
+        shape = shapeSelect.value as VoiShape;
         const sel = vois.find((v) => v.id === selectedId);
-        if (!sel) return;
-        edit(sel);
-        changed(sel.id);
-    };
-    shapeChoice.onChange((next) => {
-        shape = next;
-        editSelected((v) => (v.shape = next));
-    });
-    radiusField.onInput((next) => {
-        radiusMm = next;
-        editSelected((v) => (v.radiusMm = next));
+        if (sel) {
+            sel.shape = shape;
+            renderList();
+            scheduleRedraw();
+        }
     });
 
-    const clear = () => {
+    radiusSlider.addEventListener('input', () => {
+        radiusMm = Number(radiusSlider.value);
+        radiusReadout.textContent = `${radiusMm} mm`;
+        const sel = vois.find((v) => v.id === selectedId);
+        if (sel) {
+            sel.radiusMm = radiusMm;
+            renderList();
+            scheduleRedraw();
+        }
+    });
+
+    clearBtn.onclick = () => {
         vois = [];
         selectedId = null;
         dragging = null;
-        nextId = 1;
-        statsCache.clear();
-        changed();
+        renderList();
+        scheduleRedraw();
     };
+
+    radiusSlider.value = String(radiusMm);
+    radiusReadout.textContent = `${radiusMm} mm`;
+    renderList();
+    updateHint();
 
     return {
         setActive(next: boolean) {
             active = next;
             if (!next) dragging = null;
-            for (const vp of viewports) vp.container.classList.toggle('voi-active', next);
+            for (const vp of viewports) {
+                vp.container.classList.toggle('voi-active', next);
+            }
             updateHint();
             scheduleRedraw();
         },
-        cancelDraft: () => false,
-        getItems: () => vois.map((v) => {
-            const pet = statsOf(v)?.pet;
-            return { id: v.id, name: v.name, value: pet ? `max ${fmtSuv(pet.suvMax, pet.units)} ${pet.units}` : '' };
-        }),
-        getMeasurements: () => vois.map(({ id, shape: s, center, radiusMm: r }) => ({ id, shape: s, center: [...center], radiusMm: r })),
-        setMeasurements(items) {
-            vois = uniqueIds(items).map((v) => ({ ...v, name: `VOI ${v.id}` }));
-            nextId = Math.max(0, ...vois.map((v) => v.id)) + 1;
-            dragging = null;
-            statsCache.clear();
-            changed();
-        },
-        select(id) {
-            selectedId = id;
-            const sel = vois.find((v) => v.id === id);
-            if (sel) {
-                shape = shapeChoice.value = sel.shape;
-                radiusMm = radiusField.value = sel.radiusMm;
-            }
-            renderStats();
-            scheduleRedraw();
-        },
-        remove(id) {
-            vois = vois.filter((v) => v.id !== id);
-            changed(id);
-        },
+        isActive: () => active,
         setStudy(nextStudy: VolumeStudy | undefined) {
             study = nextStudy;
-            clear();
+            vois = [];
+            selectedId = null;
+            dragging = null;
+            renderList();
+            scheduleRedraw();
         },
-        clear,
+        clear() {
+            vois = [];
+            selectedId = null;
+            dragging = null;
+            renderList();
+            scheduleRedraw();
+        },
+        redraw: scheduleRedraw,
     };
 }

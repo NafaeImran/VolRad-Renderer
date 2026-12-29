@@ -120,14 +120,12 @@ export function formatProbeReadout(hit: ProbeHit | null): string {
     if (!hit) return 'Hover over a slice or volume to inspect';
     const [wx, wy, wz] = hit.world;
     const [i, j, k] = hit.ijk;
-    // Values first: the end of the line is what gets cut off on narrow windows.
-    const parts: string[] = [];
+    const parts = [
+        `XYZ (${wx.toFixed(1)}, ${wy.toFixed(1)}, ${wz.toFixed(1)}) mm`,
+        `IJK (${i}, ${j}, ${k})`,
+    ];
     if (hit.pet) parts.push(`PET ${formatVal(hit.pet.value, hit.pet.units)}`);
     if (hit.ct) parts.push(`CT ${formatVal(hit.ct.value, hit.ct.units)}`);
-    parts.push(
-        `XYZ (${wx.toFixed(1)}, ${wy.toFixed(1)}, ${wz.toFixed(1)}) mm`,
-        `IJK (${i}, ${j}, ${k})`
-    );
     return parts.join(' · ');
 }
 

@@ -1,5 +1,4 @@
 import type { Vec3 } from '../volume/VolumeStudy';
-import { icon, type SliderField } from '../ui/controls';
 
 /**
  * +1: seen from above the head, the patient turns clockwise (the camera orbits anticlockwise).
@@ -41,39 +40,39 @@ export interface TurntableTarget {
 
 export interface TurntableElements {
     playButton: HTMLButtonElement;
-    speed: SliderField;
+    speed: HTMLInputElement;
     speedValue: HTMLElement;
     direction: HTMLSelectElement;
     presetButton: HTMLButtonElement;
     hintEl: HTMLElement;
 }
 
-/** Wire the cine play button (3D toolbar) and its settings (View card). `onPreset` applies the PET MIP cine preset and starts playback. */
+/** Wire the Cine Turntable card. `onPreset` applies the PET MIP cine preset and starts playback. */
 export function createTurntableControl(
     els: TurntableElements,
     target: TurntableTarget,
     onPreset: () => void
 ): void {
-    els.speed.setRange(...TURNTABLE_SPEED_RANGE, 5);
+    els.speed.min = String(TURNTABLE_SPEED_RANGE[0]);
+    els.speed.max = String(TURNTABLE_SPEED_RANGE[1]);
+    els.speed.step = '5';
     els.direction.innerHTML = '';
     els.direction.add(new Option('Clockwise (seen from head)', '1'));
     els.direction.add(new Option('Anticlockwise (seen from head)', '-1'));
 
     const sync = (state: TurntableState, reason?: 'user' | 'interaction') => {
-        const action = state.playing ? 'Pause cine rotation' : 'Play cine rotation';
-        els.playButton.replaceChildren(icon(state.playing ? 'pause' : 'play'));
-        els.playButton.setAttribute('aria-label', action);
-        els.playButton.title = action;
-        els.speed.value = state.speed;
-        els.speedValue.textContent = `${(360 / state.speed).toFixed(1)} s per turn`;
+        els.playButton.textContent = state.playing ? '❚❚ Pause' : '▶ Play';
+        els.playButton.setAttribute('aria-pressed', String(state.playing));
+        els.speed.value = String(state.speed);
+        els.speedValue.textContent = `${state.speed}°/s · ${(360 / state.speed).toFixed(1)} s per turn`;
         els.direction.value = String(state.direction);
         if (state.playing) els.hintEl.textContent = 'Rotating about the head–foot axis · click the 3D view to pause';
         else if (reason === 'interaction') els.hintEl.textContent = 'Paused because you moved the view · press Play to resume';
-        else els.hintEl.textContent = '▶ on the 3D view spins it about the head–foot axis';
+        else els.hintEl.textContent = 'Spins the 3D view about the head–foot axis';
     };
 
     els.playButton.addEventListener('click', () => target.setTurntable({ playing: !target.getTurntable().playing }));
-    els.speed.onInput((speed) => target.setTurntable({ speed }));
+    els.speed.addEventListener('input', () => target.setTurntable({ speed: Number(els.speed.value) }));
     els.direction.addEventListener('change', () =>
         target.setTurntable({ direction: Number(els.direction.value) as TurntableDirection })
     );

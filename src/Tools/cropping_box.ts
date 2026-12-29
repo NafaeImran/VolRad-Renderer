@@ -14,10 +14,6 @@ export interface CroppingBoxTool {
     setCropEnabled(enabled: boolean): void;
     setHandlesVisible(visible: boolean): void;
     reset(): void;
-    /** Two opposite corners of the box in world mm. */
-    getCorners(): [Vec3, Vec3];
-    /** Fits the box to these corners, within the volume; false (box unchanged) if they miss it. */
-    setCorners(corners: [Vec3, Vec3]): boolean;
     isCropEnabled(): boolean;
     areHandlesVisible(): boolean;
     dispose(): void;
@@ -144,31 +140,6 @@ export function createCroppingBox(
             widget.copyImageDataDescription(currentImage);
             syncPlanes();
             onChange();
-        },
-        getCorners() {
-            const [iMin, iMax, jMin, jMax, kMin, kMax] = widget.getWidgetState().getCroppingPlanes().getPlanes();
-            if (!currentImage) return [[0, 0, 0], [0, 0, 0]];
-            return [
-                [...currentImage.indexToWorld([iMin, jMin, kMin])] as Vec3,
-                [...currentImage.indexToWorld([iMax, jMax, kMax])] as Vec3,
-            ];
-        },
-        setCorners([a, b]) {
-            if (!currentImage) return false;
-            const dims = currentImage.getDimensions();
-            const p = currentImage.worldToIndex(a);
-            const q = currentImage.worldToIndex(b);
-            const planes: number[] = [];
-            for (let axis = 0; axis < 3; axis++) {
-                const lo = Math.max(0, Math.min(p[axis], q[axis]));
-                const hi = Math.min(dims[axis], Math.max(p[axis], q[axis]));
-                if (hi <= lo) return false;
-                planes.push(lo, hi);
-            }
-            widget.getWidgetState().getCroppingPlanes().setPlanes(planes as [number, number, number, number, number, number]);
-            syncPlanes();
-            if (cropEnabled) onChange();
-            return true;
         },
         isCropEnabled: () => cropEnabled,
         areHandlesVisible: () => handlesVisible,

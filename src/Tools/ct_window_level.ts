@@ -1,5 +1,4 @@
 import type { OpacityPoint } from '../render/transferFunctions';
-import type { SliderField } from '../ui/controls';
 
 export interface CtWindowLevelPreset {
     name: string;
@@ -14,6 +13,7 @@ export interface CtWindowLevelControl {
     getLevel(): number;
     setWindowLevel(window: number, level: number, notify?: boolean): void;
     applyPreset(name: string, notify?: boolean): void;
+    setEnabled(enabled: boolean): void;
 }
 
 //standard radiology CT window/level presets with 3D opacity profiles in HU
@@ -137,11 +137,13 @@ export function buildCtWindowOpacity(window: number, level: number): OpacityPoin
     ];
 }
 
-//wire up the preset dropdown and the window/level sliders with their HU number boxes
+//wire up preset dropdown, window/level sliders, and HU readouts
 export function createCtWindowLevelControl(
     presetSelect: HTMLSelectElement,
-    windowField: SliderField,
-    levelField: SliderField,
+    windowSlider: HTMLInputElement,
+    levelSlider: HTMLInputElement,
+    windowReadout: HTMLElement,
+    levelReadout: HTMLElement,
     onChange: (window: number, level: number) => void,
     initialWindow = CT_WL_PRESETS[0].window,
     initialLevel = CT_WL_PRESETS[0].level
@@ -162,8 +164,10 @@ export function createCtWindowLevelControl(
     };
 
     const syncUI = () => {
-        windowField.value = currentWindow;
-        levelField.value = currentLevel;
+        windowSlider.value = String(Math.round(currentWindow));
+        levelSlider.value = String(Math.round(currentLevel));
+        windowReadout.textContent = `${Math.round(currentWindow)} HU`;
+        levelReadout.textContent = `${Math.round(currentLevel)} HU`;
         presetSelect.value = matchPresetName(currentWindow, currentLevel);
     };
 
@@ -177,14 +181,14 @@ export function createCtWindowLevelControl(
     });
 
     const onSliderInput = () => {
-        currentWindow = Math.max(1, windowField.value);
-        currentLevel = levelField.value;
+        currentWindow = Math.max(1, Number(windowSlider.value));
+        currentLevel = Number(levelSlider.value);
         syncUI();
         onChange(currentWindow, currentLevel);
     };
 
-    windowField.onInput(onSliderInput);
-    levelField.onInput(onSliderInput);
+    windowSlider.addEventListener('input', onSliderInput);
+    levelSlider.addEventListener('input', onSliderInput);
 
     syncUI();
 
@@ -205,5 +209,10 @@ export function createCtWindowLevelControl(
             syncUI();
             if (notify) onChange(currentWindow, currentLevel);
         },
+        setEnabled(enabled: boolean) {
+            presetSelect.disabled = !enabled;
+            windowSlider.disabled = !enabled;
+            levelSlider.disabled = !enabled;
+        }
     };
 }

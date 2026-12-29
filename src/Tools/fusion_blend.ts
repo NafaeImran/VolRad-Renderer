@@ -1,5 +1,3 @@
-import type { SliderField } from '../ui/controls';
-
 export interface FusionWeights {
     ctWeight: number;
     petWeight: number;
@@ -29,8 +27,8 @@ export function computeFusionWeights(
     };
 }
 
-//e.g. "50% CT · 50% PET"
-export function formatFusionLabel(alpha: number): string {
+//format slider percentage readout
+function formatFusionLabel(alpha: number): string {
     const petPct = Math.round(clampAlpha(alpha) * 100);
     const ctPct = 100 - petPct;
     if (petPct === 0) return 'CT only';
@@ -38,9 +36,9 @@ export function formatFusionLabel(alpha: number): string {
     return `${ctPct}% CT · ${petPct}% PET`;
 }
 
-//wire up the 0-100 % PET slider and label to the renderer callback
+//wire up the 0-100 range slider and label to the renderer callback
 export function createFusionBlendControl(
-    field: SliderField,
+    slider: HTMLInputElement,
     readout: HTMLElement,
     onChange: (alpha: number) => void,
     initialAlpha = 0.5
@@ -48,12 +46,12 @@ export function createFusionBlendControl(
     let alpha = clampAlpha(initialAlpha);
 
     const syncUI = () => {
-        field.value = Math.round(alpha * 100);
-        readout.textContent = field.disabled ? '' : formatFusionLabel(alpha);
+        slider.value = String(Math.round(alpha * 100));
+        readout.textContent = slider.disabled ? 'No CT' : formatFusionLabel(alpha);
     };
 
-    field.onInput((percent) => {
-        alpha = clampAlpha(percent / 100);
+    slider.addEventListener('input', () => {
+        alpha = clampAlpha(Number(slider.value) / 100);
         readout.textContent = formatFusionLabel(alpha);
         onChange(alpha);
     });
@@ -68,7 +66,7 @@ export function createFusionBlendControl(
             if (notify) onChange(alpha);
         },
         setEnabled(enabled: boolean) {
-            field.disabled = !enabled;
+            slider.disabled = !enabled;
             syncUI();
         },
     };

@@ -1,6 +1,4 @@
 import type { Vec3 } from '../volume/VolumeStudy';
-import type { MeasureTool, MeasureToolEvents } from './measurements';
-import { uniqueIds, type SavedDistance } from '../state/serialization';
 
 export type RulerViewId = '3d' | 'axial' | 'coronal' | 'sagittal';
 
@@ -22,10 +20,12 @@ export interface RulerMeasurement {
     viewLabel: string;
 }
 
-export interface DistanceRulerTool extends MeasureTool {
-    getMeasurements(): SavedDistance[];
-    /** Replaces all distances. */
-    setMeasurements(items: SavedDistance[]): void;
+export interface DistanceRulerTool {
+    setActive(active: boolean): void;
+    isActive(): boolean;
+    clear(): void;
+    redraw(): void;
+    getMeasurements(): readonly RulerMeasurement[];
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -50,14 +50,15 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
 //create the 2D/3D click-to-measure ruler tool across all viewports
 export function createDistanceRulerTool(
     viewports: RulerViewport[],
-    events: MeasureToolEvents
+    listEl: HTMLElement,
+    clearBtn: HTMLButtonElement,
+    hintEl: HTMLElement
 ): DistanceRulerTool {
     let active = false;
     let nextId = 1;
     let measurements: RulerMeasurement[] = [];
     let draft: { viewId: RulerViewId; viewLabel: string; a: Vec3; b: Vec3 } | null = null;
     let dragging: { id: number; end: 'a' | 'b'; viewId: RulerViewId } | null = null;
-    let selectedId: number | null = null;
     let redrawQueued = false;
 
     //mount an SVG overlay onto each viewport container
@@ -70,10 +71,49 @@ export function createDistanceRulerTool(
     }
 
     const updateHint = () => {
-        if (!active) return;
-        events.onHint(draft
-            ? `Click second point in ${draft.viewLabel} (Esc to cancel)`
-            : 'Click two points · drag an endpoint to adjust');
+        if (!active) {
+            hintEl.textContent = 'Toggle on to click two points and measure in mm';
+        } else if (draft) {
+            hintEl.textContent = `Click second point in ${draft.viewLabel} (Esc to cancel)`;
+        } else {
+            hintEl.textContent = 'Click two points in 2D or 3D · drag endpoints to adjust';
+        }
+    };
+
+    const renderList = () => {
+        clearBtn.disabled = measurements.length === 0;
+        listEl.innerHTML = '';
+        if (measurements.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'ruler-list__empty';
+            empty.textContent = 'No measurements yet';
+            listEl.appendChild(empty);
+            return;
+        }
+
+        for (const m of measurements) {
+            const row = document.createElement('div');
+            row.className = 'ruler-list__item';
+
+            const label = document.createElement('span');
+            label.className = 'ruler-list__text';
+            const dist = worldDistanceMm(m.a, m.b).toFixed(1);
+            label.textContent = `#${m.id} · ${dist} mm · ${m.viewLabel}`;
+
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'ruler-list__del';
+            del.title = 'Delete measurement';
+            del.textContent = '×';
+            del.onclick = () => {
+                measurements = measurements.filter((item) => item.id !== m.id);
+                renderList();
+                scheduleRedraw();
+            };
+
+            row.append(label, del);
+            listEl.appendChild(row);
+        }
     };
 
     //draw one ruler (solid line + endpoints + midpoint mm pill) onto an SVG
@@ -83,11 +123,10 @@ export function createDistanceRulerTool(
         p2: [number, number],
         distMm: number,
         isDraft: boolean,
-        dimmed: boolean,
-        selected = false
+        dimmed: boolean
     ) => {
         const g = svgEl('g', {
-            class: `ruler-item${isDraft ? ' ruler-item--draft' : ''}${dimmed ? ' ruler-item--dim' : ''}${selected ? ' ruler-item--selected' : ''}`,
+            class: `ruler-item${isDraft ? ' ruler-item--draft' : ''}${dimmed ? ' ruler-item--dim' : ''}`,
         });
 
         //dark halo behind line so it reads cleanly on both white 3D and dark 2D backgrounds
@@ -164,7 +203,7 @@ export function createDistanceRulerTool(
                 const p1 = vp.worldToLocal(m.a);
                 const p2 = vp.worldToLocal(m.b);
                 if (!p1 || !p2) continue;
-                drawRuler(svg, p1, p2, worldDistanceMm(m.a, m.b), false, dimmed, m.id === selectedId);
+                drawRuler(svg, p1, p2, worldDistanceMm(m.a, m.b), false, dimmed);
             }
 
             //draw live rubber-band draft on its active viewport
@@ -215,7 +254,7 @@ export function createDistanceRulerTool(
         vp.container.addEventListener(
             'pointerdown',
             (e) => {
-                if (!active || e.button !== 0 || e.shiftKey || e.altKey) return;
+                if (!active || e.button !== 0 || e.shiftKey) return;
                 e.preventDefault();
                 e.stopPropagation();
 
@@ -225,7 +264,6 @@ export function createDistanceRulerTool(
                     if (hit) {
                         dragging = { id: hit.id, end: hit.end, viewId: vp.id };
                         vp.container.setPointerCapture(e.pointerId);
-                        events.onSelect(hit.id);
                         return;
                     }
                 }
@@ -237,16 +275,14 @@ export function createDistanceRulerTool(
                     draft = { viewId: vp.id, viewLabel: vp.label, a: world, b: world };
                 } else if (draft.viewId === vp.id) {
                     if (worldDistanceMm(draft.a, world) > 0.1) {
-                        const id = nextId++;
                         measurements.push({
-                            id,
+                            id: nextId++,
                             a: draft.a,
                             b: world,
                             viewId: draft.viewId,
                             viewLabel: draft.viewLabel,
                         });
-                        events.onChange();
-                        events.onSelect(id);
+                        renderList();
                     }
                     draft = null;
                 } else {
@@ -273,7 +309,7 @@ export function createDistanceRulerTool(
                     const m = measurements.find((item) => item.id === dragging!.id);
                     if (m) {
                         m[dragging.end] = world;
-                        events.onChange();
+                        renderList();
                         scheduleRedraw();
                     }
                     return;
@@ -306,6 +342,27 @@ export function createDistanceRulerTool(
         );
     }
 
+    //escape cancels an in-progress draft ruler
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && draft) {
+            draft = null;
+            updateHint();
+            scheduleRedraw();
+        }
+    });
+
+    clearBtn.onclick = () => {
+        measurements = [];
+        draft = null;
+        dragging = null;
+        renderList();
+        updateHint();
+        scheduleRedraw();
+    };
+
+    renderList();
+    updateHint();
+
     return {
         setActive(next: boolean) {
             active = next;
@@ -313,49 +370,22 @@ export function createDistanceRulerTool(
                 draft = null;
                 dragging = null;
             }
-            for (const vp of viewports) vp.container.classList.toggle('ruler-active', next);
+            for (const vp of viewports) {
+                vp.container.classList.toggle('ruler-active', next);
+            }
             updateHint();
             scheduleRedraw();
         },
-        cancelDraft() {
-            if (!draft) return false;
-            draft = null;
-            updateHint();
-            scheduleRedraw();
-            return true;
-        },
-        getItems: () => measurements.map((m) => ({
-            id: m.id,
-            name: `Distance ${m.id} · ${m.viewLabel}`,
-            value: `${worldDistanceMm(m.a, m.b).toFixed(1)} mm`,
-        })),
-        getMeasurements: () => measurements.map(({ id, a, b, viewId }) => ({ id, a: [...a], b: [...b], viewId })),
-        setMeasurements(items) {
-            measurements = uniqueIds(items).map((m) => ({ ...m, viewLabel: viewports.find((vp) => vp.id === m.viewId)?.label ?? '' }));
-            nextId = Math.max(0, ...measurements.map((m) => m.id)) + 1;
-            draft = null;
-            dragging = null;
-            events.onChange();
-            updateHint();
-            scheduleRedraw();
-        },
-        select(id) {
-            selectedId = id;
-            scheduleRedraw();
-        },
-        remove(id) {
-            measurements = measurements.filter((m) => m.id !== id);
-            events.onChange();
-            scheduleRedraw();
-        },
+        isActive: () => active,
         clear() {
             measurements = [];
             draft = null;
             dragging = null;
-            nextId = 1;
-            events.onChange();
+            renderList();
             updateHint();
             scheduleRedraw();
         },
+        redraw: scheduleRedraw,
+        getMeasurements: () => measurements,
     };
 }
