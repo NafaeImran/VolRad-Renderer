@@ -1,6 +1,7 @@
 import vtkPiecewiseGaussianWidget from '@kitware/vtk.js/Interaction/Widgets/PiecewiseGaussianWidget';
 import type { VolumeChannel } from '../volume/VolumeStudy';
 import type { OpacityPoint } from '../render/transferFunctions';
+import type { Gaussian } from '../state/serialization';
 import { fitHumps, sampleCurve } from './curveFit';
 import type vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import type vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunction'; 
@@ -11,6 +12,10 @@ export interface OpacityEditor {
     setRange(range: [number, number]): void;
     /** true: full opacity over the whole range, so a MIP shows the plain colour map. false: put the previous curve back. */
     setFlat(flat: boolean): void;
+    isFlat(): boolean;
+    /** The user's curve (the one behind a flat one), or null while a showCurve curve is untouched. */
+    getGaussians(): Gaussian[] | null;
+    setGaussians(gaussians: Gaussian[]): void;
     /** While locked, something else owns the opacity: the editor keeps its curve but doesn't apply it. Unlocking applies it again. */
     setLocked(locked: boolean): void;
     /** Draw a curve that was applied elsewhere (CT window/level). Editing then starts from a close fit of it. */
@@ -59,7 +64,12 @@ export function createOpacityEditor(
         widget.applyOpacity(otf, effectiveRange);
         onChange();
     };
-    widget.onOpacityChange(apply);
+    // Whether the curve on screen is still the one from showCurve.
+    let isShownCurve = false;
+    widget.onOpacityChange(() => {
+        isShownCurve = showing;
+        apply();
+    });
     apply();
 
     // The widget draws at a fixed pixel size, so follow the card's width (0 while the card is folded).
@@ -89,6 +99,18 @@ export function createOpacityEditor(
                 widget.setGaussians(curveBeforeFlat);
                 curveBeforeFlat = undefined;
             }
+            widget.render();
+        },
+        isFlat: () => curveBeforeFlat !== undefined,
+        getGaussians() {
+            if (isShownCurve) return null;
+            return (curveBeforeFlat ?? widget.getGaussians()).map(({ position, height, width, xBias, yBias }) => ({
+                position, height, width, xBias, yBias,
+            }));
+        },
+        setGaussians(gaussians: Gaussian[]) {
+            curveBeforeFlat = undefined;
+            widget.setGaussians(gaussians.map((g) => ({ ...g })));
             widget.render();
         },
         setLocked(next: boolean) {

@@ -1,6 +1,7 @@
 import type { Vec3, VolumeStudy } from '../volume/VolumeStudy';
 import type { RulerViewId, RulerViewport } from './distance_ruler';
 import type { MeasureTool, MeasureToolEvents } from './measurements';
+import type { SavedProfile } from '../state/serialization';
 import { pointAlong, profilePeak, sampleLineProfile } from '../analysis/lineProfile';
 import { createLineProfileChart, formatProfileValue } from '../ui/lineProfileChart';
 
@@ -12,6 +13,8 @@ export interface PlotOverLineElements {
 
 export interface PlotOverLineTool extends MeasureTool {
     setStudy(study: VolumeStudy): void;
+    getLine(): SavedProfile | null;
+    setLine(line: SavedProfile | null): void;
 }
 
 interface ProfileLine {
@@ -265,6 +268,14 @@ export function createPlotOverLineTool(
         getItems: () => (line
             ? [{ id: 1, name: `Profile · ${line.viewLabel}`, value: `${dist(line.a, line.b).toFixed(1)} mm` }]
             : []),
+        getLine: () => (line ? { a: [...line.a], b: [...line.b], viewId: line.viewId } : null),
+        setLine(next) {
+            clear();
+            if (!next) return;
+            line = { ...next, viewLabel: viewports.find((vp) => vp.id === next.viewId)?.label ?? '' };
+            events.onChange();
+            updateHint();
+        },
         select(id) {
             selected = id !== null;
             scheduleRedraw();

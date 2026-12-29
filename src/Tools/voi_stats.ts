@@ -1,6 +1,7 @@
 import type { Vec3, VolumeChannel, VolumeStudy } from '../volume/VolumeStudy';
 import type { RulerViewId, RulerViewport } from './distance_ruler';
 import type { MeasureTool, MeasureToolEvents } from './measurements';
+import { uniqueIds, type SavedVoi } from '../state/serialization';
 import type { Choice, SliderField } from '../ui/controls';
 
 export type VoiShape = 'sphere' | 'box';
@@ -40,6 +41,9 @@ export interface VoiStatsResult {
 
 export interface VoiToolControl extends MeasureTool {
     setStudy(study: VolumeStudy | undefined): void;
+    getMeasurements(): SavedVoi[];
+    /** Replaces all VOIs. */
+    setMeasurements(items: SavedVoi[]): void;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -621,6 +625,14 @@ export function createVoiTool(
             const pet = statsOf(v)?.pet;
             return { id: v.id, name: v.name, value: pet ? `max ${fmtSuv(pet.suvMax, pet.units)} ${pet.units}` : '' };
         }),
+        getMeasurements: () => vois.map(({ id, shape: s, center, radiusMm: r }) => ({ id, shape: s, center: [...center], radiusMm: r })),
+        setMeasurements(items) {
+            vois = uniqueIds(items).map((v) => ({ ...v, name: `VOI ${v.id}` }));
+            nextId = Math.max(0, ...vois.map((v) => v.id)) + 1;
+            dragging = null;
+            statsCache.clear();
+            changed();
+        },
         select(id) {
             selectedId = id;
             const sel = vois.find((v) => v.id === id);

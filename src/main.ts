@@ -32,11 +32,26 @@ import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 import { createCardPanel } from './ui/cardPanel';
 import { Choice, SliderField, trimNumber } from './ui/controls';
 import { createMeasureCard, type ActiveTool } from './ui/measureCard';
+import {
+    parseSceneState,
+    remapGaussians,
+    sameGrid,
+    serializeSceneState,
+    studyFingerprint,
+    type PartialSceneState,
+    type SavedIsosurface,
+    type SceneState,
+} from './state/serialization';
 import { attachPopover, isPopoverOpen } from './ui/popover';
 
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const sliderField = (id: string) => new SliderField(byId<HTMLInputElement>(id));
+const sliderFields = new Map<string, SliderField>();
+const sliderField = (id: string) => {
+    const field = new SliderField(byId<HTMLInputElement>(id));
+    sliderFields.set(id, field);
+    return field;
+};
 
 // Cards: how the data looks (left) and the tools in use (right of the views)
 const leftPanelEl = byId('left-panel');
@@ -164,6 +179,8 @@ renderModeSelect.onchange = () => {
     }
     byId('shade-field').hidden = projection;
     airThresholdField.hidden = !AIR_SKIPPING_MODES.has(mode);
+    // A flat PET opacity (cine preset) would make Composite a solid block.
+    if (!projection) opacityEditor?.setFlat(false);
     exitPetMipCine(true); // picking another mode leaves the cine preset (no-op when it's off)
     syncLightingActive();
     renderer.render();
@@ -267,13 +284,14 @@ syncLightingActive();
 
 // Thick-slab MPR: MIP / MinIP / Mean over a slab around each 2D slice
 let slabSettings: SlabSettings = DEFAULT_SLAB;
+const slabModeChoice = new Choice<SlabMode>(
+    byId('slab-mode'),
+    (Object.keys(SLAB_MODES) as SlabMode[]).map((mode) => ({ value: mode, label: mode, title: SLAB_MODES[mode].label }))
+);
 createThickSlabControl(
     {
         thickness: sliderField('slab-thickness'),
-        mode: new Choice<SlabMode>(
-            byId('slab-mode'),
-            (Object.keys(SLAB_MODES) as SlabMode[]).map((mode) => ({ value: mode, label: mode, title: SLAB_MODES[mode].label }))
-        ),
+        mode: slabModeChoice,
         modeField: byId('slab-mode-field'),
     },
     (slab) => {
@@ -445,6 +463,7 @@ renderer.onClipChange(() => scheduleSummaries());
 // Crosshair Navigation Logic
 const showCrosshairsCheckbox = document.getElementById('show-crosshairs') as HTMLInputElement;
 showCrosshairsCheckbox.onchange = () => mpr.setCrosshairsEnabled(showCrosshairsCheckbox.checked);
+mpr.setCrosshairsEnabled(showCrosshairsCheckbox.checked);
 mpr.onNavigate((world) => hoverProbe.update(renderer.getStudy(), world, '2d'));
 
 
@@ -568,9 +587,14 @@ document.addEventListener('keydown', (e) => {
 
 // SUV Thresholding / Hotspot Isolation Logic
 const thresholdEnabledCheckbox = document.getElementById('threshold-enabled') as HTMLInputElement;
+const thresholdModeChoice = new Choice<ThresholdMode>(
+    byId('threshold-mode'),
+    [{ value: 'absolute', label: 'SUV' }, { value: 'relative', label: '% of max' }],
+    'absolute'
+);
 const suvThreshold = createSuvThresholdControl(
     thresholdEnabledCheckbox,
-    new Choice<ThresholdMode>(byId('threshold-mode'), [{ value: 'absolute', label: 'SUV' }, { value: 'relative', label: '% of max' }], 'absolute'),
+    thresholdModeChoice,
     sliderField('threshold-value'),
     byId('threshold-readout'),
     byId('threshold-stats'),
@@ -810,6 +834,287 @@ function showStudy(study: VolumeStudy): void {
     if (seriesPicker.hasFrameMismatch()) leftPanel.setOpen('study', true);
     renderer.render();
 }
+
+
+// Scene state: everything about how the study is shown, saved to and restored from a .json file.
+// (File format and validation: state/serialization.ts.)
+function captureSceneState(study: VolumeStudy): SceneState {
+    const turntable = renderer.getTurntable();
+    const quality = renderer.getQuality();
+    const ct = hasCT(study);
+    return {
+        study: studyFingerprint(study),
+        camera: renderer.getCameraState(),
+        view: {
+            renderMode: renderer.getRenderMode(),
+            shading: shadingCheckbox.checked,
+            airThreshold: renderer.getAirThreshold(),
+            cineSpeed: turntable.speed,
+            cineDirection: turntable.direction,
+        },
+        lighting: renderer.getLighting(),
+        quality,
+        layout: { layout: stageLayout.getLayout(), slicePoint: mpr.getSlicePoint() },
+        slab: slabSettings,
+        channels: {
+            showPet: showPetCheckbox.checked,
+            ...(ct && { showCt: showCtCheckbox.checked }),
+            petBlend: fusionBlend.getAlpha(),
+        },
+        pet: {
+            fullRange: suvPresetChips.value === SUV_RANGE_PRESETS[0].name,
+            range: suvRange.getDisplayRange(),
+            colorMap: colorMapEditor.getState(),
+            opacity: opacityEditor?.getGaussians() ?? [],
+            flatOpacity: opacityEditor?.isFlat() ?? false,
+        },
+        ...(ct && {
+            ct: {
+                colorMap: ctColorMapSelect.value,
+                window: ctWindowLevel.getWindow(),
+                level: ctWindowLevel.getLevel(),
+                opacity: ctOpacityEditor?.getGaussians() ?? null,
+                opacityRange: study.ct.range,
+            },
+        }),
+        threshold: {
+            enabled: suvThreshold.isEnabled(),
+            mode: thresholdModeChoice.value ?? 'absolute',
+            value: sliderFields.get('threshold-value')!.value,
+        },
+        gradientOpacity: gradientOpacity.getState(),
+        clip: renderer.getClipState(),
+        crop: renderer.getCropState(),
+        overlays: {
+            legend: showLegendCheckbox.checked,
+            orientationCube: showOrientationCheckbox.checked,
+            hoverProbe: showProbeCheckbox.checked,
+            crosshairs: showCrosshairsCheckbox.checked,
+        },
+        measurements: {
+            distances: distanceRuler.getMeasurements(),
+            angles: angleTool.getMeasurements(),
+            vois: voiTool.getMeasurements(),
+            profile: plotOverLine.getLine(),
+        },
+        isosurfaces: renderer.getIsosurfaces().list().map(({ channel, value, color, opacity, representation, visible }) => ({
+            channel, value, color, opacity, representation, visible,
+        })),
+    };
+}
+
+/**
+ * Put a saved state onto the open study by driving the existing controls, so every panel stays in
+ * sync. Anything the file leaves out stays as it is. Returns what could not be applied.
+ */
+function applySceneState(state: PartialSceneState, study: VolumeStudy): string[] {
+    const warnings: string[] = [];
+    const ct = hasCT(study);
+    const check = (el: HTMLInputElement, on: boolean | undefined) => {
+        if (on !== undefined) setAndNotify(el, on);
+    };
+    const slide = (id: string, value: number | undefined) => {
+        if (value !== undefined) sliderFields.get(id)!.change(value);
+    };
+    const { camera, view, lighting, quality, layout, slab, channels, pet, threshold, gradientOpacity: gradient, clip, crop, overlays, measurements } = state;
+
+    if (state.study && !sameGrid(state.study, studyFingerprint(study))) {
+        warnings.push('This state was saved on a different scan, so the camera, slices, clip, crop and measurements may not line up.');
+    }
+    // SUV and Bq/ml numbers can't stand in for each other.
+    const sameUnits = !state.study?.petUnits || state.study.petUnits === study.pet.units;
+    if (!sameUnits) {
+        warnings.push(`PET range, threshold and surfaces were skipped: they were saved in ${state.study!.petUnits}, but this scan is in ${study.pet.units}.`);
+    }
+    if (state.ct && !ct) warnings.push('CT settings were skipped: this study has no CT.');
+
+    exitPetMipCine();
+    renderer.setTurntable({ playing: false });
+
+    // View
+    if (view?.renderMode) setAndNotify(renderModeSelect, view.renderMode);
+    check(shadingCheckbox, view?.shading);
+    if (view?.airThreshold !== undefined && sameUnits) {
+        renderer.setAirThreshold(view.airThreshold);
+        syncAirThresholdInput();
+    }
+    slide('cine-speed', view?.cineSpeed);
+    if (view?.cineDirection) setAndNotify(byId<HTMLSelectElement>('cine-direction'), String(view.cineDirection));
+
+    slide('light-ambient', lighting?.ambient);
+    slide('light-diffuse', lighting?.diffuse);
+    slide('light-specular', lighting?.specular);
+    slide('light-specular-power', lighting?.specularPower);
+    slide('sample-distance', quality?.sampleDistanceFactor);
+    check(byId('ray-jitter'), quality?.jittering);
+    check(byId('auto-adjust'), quality?.autoAdjust);
+
+    // Channels and transfer functions
+    check(showPetCheckbox, channels?.showPet);
+    if (ct) check(showCtCheckbox, channels?.showCt);
+    if (channels?.petBlend !== undefined) fusionBlend.setAlpha(channels.petBlend);
+
+    if (sameUnits && pet?.fullRange) {
+        suvPresetChips.choose(SUV_RANGE_PRESETS[0].name);
+    } else if (sameUnits && pet?.range) {
+        [suvMinInput.value, suvMaxInput.value] = pet.range.map(String);
+        suvMaxInput.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    if (pet?.colorMap) {
+        const known = COLOR_MAPS.some((c) => c.name === pet.colorMap!.presetName);
+        const presetName = known ? pet.colorMap.presetName : colorMapSelect.value;
+        colorMapSelect.value = presetName;
+        colorMapEditor.setState({ ...pet.colorMap, presetName });
+    }
+    if (pet?.opacity) opacityEditor?.setGaussians(pet.opacity);
+    if (pet?.flatOpacity !== undefined) opacityEditor?.setFlat(pet.flatOpacity);
+
+    if (ct && state.ct) {
+        const saved = state.ct;
+        if (saved.colorMap !== undefined) {
+            if (CT_COLOR_MAPS.some((c) => c.name === saved.colorMap)) setAndNotify(ctColorMapSelect, saved.colorMap);
+            else warnings.push(`CT colour map "${saved.colorMap}" doesn't exist in this version.`);
+        }
+        // Setting window/level also brings its own opacity curve; an edited curve then goes on top.
+        ctWindowLevel.setWindowLevel(saved.window ?? ctWindowLevel.getWindow(), saved.level ?? ctWindowLevel.getLevel());
+        if (saved.opacity) {
+            ctOpacityEditor?.setGaussians(remapGaussians(saved.opacity, saved.opacityRange ?? study.ct.range, study.ct.range));
+        }
+    }
+
+    if (sameUnits || threshold?.mode === 'relative') {
+        if (threshold?.mode) thresholdModeChoice.choose(threshold.mode);
+        slide('threshold-value', threshold?.value);
+        check(thresholdEnabledCheckbox, threshold?.enabled);
+    }
+
+    // Max first: each slider pushes the other one along when they would cross.
+    slide('grad-op-max', gradient?.maxGradPct);
+    slide('grad-op-min', gradient?.minGradPct);
+    if (gradient?.minOpacity !== undefined) slide('grad-op-min-alpha', gradient.minOpacity * 100);
+    if (gradient?.target) setAndNotify(gradOpTarget, gradient.target);
+    check(gradOpEnabled, gradient?.enabled);
+
+    // Slices
+    if (layout?.layout) stageLayout.setLayout(layout.layout);
+    if (layout?.slicePoint) mpr.goTo(layout.slicePoint);
+    slide('slab-thickness', slab?.thickness);
+    if (slab?.mode) slabModeChoice.choose(slab.mode);
+
+    // Tools
+    if (clip) {
+        renderer.setClipPlane(clip);
+        check(clipFlipCheckbox, clip.flipped);
+        check(clipHandlesCheckbox, clip.showHandle);
+        if (clip.enabled !== undefined) setPaneTool('clip', clip.enabled);
+    }
+    if (crop) {
+        const fits = !crop.corners || renderer.setCropCorners(crop.corners);
+        if (!fits && crop.enabled) warnings.push('The crop box was skipped: it lies outside this scan.');
+        check(cropHandlesCheckbox, crop.showHandles);
+        if (crop.enabled !== undefined) setPaneTool('crop', crop.enabled && fits);
+    }
+    if (measurements?.distances) distanceRuler.setMeasurements(measurements.distances);
+    if (measurements?.angles) angleTool.setMeasurements(measurements.angles);
+    if (measurements?.vois) voiTool.setMeasurements(measurements.vois);
+    if (measurements?.profile !== undefined) plotOverLine.setLine(measurements.profile);
+
+    check(showLegendCheckbox, overlays?.legend);
+    check(showOrientationCheckbox, overlays?.orientationCube);
+    check(showProbeCheckbox, overlays?.hoverProbe);
+    check(showCrosshairsCheckbox, overlays?.crosshairs);
+
+    // Last: the projection modes above switch orthographic on by themselves.
+    if (camera && !renderer.setCameraState(camera)) warnings.push('The camera was skipped: its position is not usable.');
+    orthoCheckbox.checked = renderer.getParallelProjection();
+    return warnings;
+}
+
+/** Rebuild the saved surfaces one by one; resolves to what could not be built. */
+async function applyIsosurfaces(surfaces: SavedIsosurface[], study: VolumeStudy, sameUnits: boolean): Promise<string[]> {
+    const tool = renderer.getIsosurfaces();
+    const warnings: string[] = [];
+    tool.clear();
+    for (const { channel, value, ...style } of surfaces) {
+        if (channel === 'PET' && !sameUnits) continue; // already reported
+        const data = tool.getChannel(channel);
+        const inRange = data && value > data.range[0] && value < data.range[1];
+        const surface = inRange ? await tool.add(channel, value) : null;
+        if (renderer.getStudy() !== study) return warnings; // another study was opened meanwhile
+        if (surface) tool.update(surface.id, style);
+        else warnings.push(`No ${channel} surface at ${trimNumber(value)}: ${data ? 'the value is outside this scan' : 'this study has no CT'}.`);
+    }
+    isosurfacePanel.refresh();
+    setPaneTool('isosurface', tool.list().length > 0);
+    return warnings;
+}
+
+const importStateButton = byId<HTMLButtonElement>('import-state');
+const exportStateButton = byId<HTMLButtonElement>('export-state');
+const stateInput = byId<HTMLInputElement>('state-input');
+const noticeEl = byId('state-notice');
+let noticeTimer = 0;
+
+/** A small message in the corner. It goes away by itself unless there is something to read. */
+function showNotice(message: string, details: string[] = []): void {
+    clearTimeout(noticeTimer);
+    const text = byId('state-notice-text');
+    text.textContent = message;
+    if (details.length > 0) {
+        const list = document.createElement('ul');
+        for (const detail of details) {
+            const item = document.createElement('li');
+            item.textContent = detail;
+            list.append(item);
+        }
+        text.append(list);
+    }
+    noticeEl.hidden = false;
+    if (details.length === 0) noticeTimer = window.setTimeout(() => (noticeEl.hidden = true), 5000);
+}
+byId('state-notice-close').onclick = () => (noticeEl.hidden = true);
+
+exportStateButton.onclick = () => {
+    const study = renderer.getStudy();
+    if (!study) return;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const url = URL.createObjectURL(new Blob([serializeSceneState(captureSceneState(study), now)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `volrad-state-${stamp}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showNotice(`Saved as ${link.download}`);
+};
+
+importStateButton.onclick = () => stateInput.click();
+
+stateInput.onchange = async () => {
+    const file = stateInput.files?.[0];
+    stateInput.value = ''; // allow re-selecting the same file
+    if (!file) return;
+    importStateButton.disabled = true;
+    try {
+        const { state, warnings } = parseSceneState(await file.text());
+        const study = renderer.getStudy();
+        if (!study) throw new Error('Open a study first.');
+        renderer.batch(() => warnings.push(...applySceneState(state, study)));
+        updateSummaries();
+        if (state.isosurfaces) {
+            const sameUnits = !state.study?.petUnits || state.study.petUnits === study.pet.units;
+            warnings.push(...(await applyIsosurfaces(state.isosurfaces, study, sameUnits)));
+            updateSummaries();
+        }
+        showNotice(warnings.length > 0 ? `Restored ${file.name}, except:` : `Restored ${file.name}`, warnings);
+    } catch (err) {
+        console.error('State import failed:', err);
+        showNotice(`Could not import ${file.name}`, [err instanceof Error ? err.message : String(err)]);
+    } finally {
+        importStateButton.disabled = false;
+    }
+};
 
 
 // Test data button

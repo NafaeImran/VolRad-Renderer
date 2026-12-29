@@ -1,6 +1,7 @@
 import type { Vec3 } from '../volume/VolumeStudy';
 import type { RulerViewId, RulerViewport } from './distance_ruler';
 import type { MeasureTool, MeasureToolEvents } from './measurements';
+import { uniqueIds, type SavedAngle } from '../state/serialization';
 
 export type AnglePointKey = 'a' | 'v' | 'c';
 
@@ -12,6 +13,12 @@ export interface AngleMeasurement {
     c: Vec3;
     viewId: RulerViewId;
     viewLabel: string;
+}
+
+export interface AngleTool extends MeasureTool {
+    getMeasurements(): SavedAngle[];
+    /** Replaces all angles. */
+    setMeasurements(items: SavedAngle[]): void;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -56,7 +63,7 @@ type Draft = {
 export function createAngleTool(
     viewports: RulerViewport[],
     events: MeasureToolEvents
-): MeasureTool {
+): AngleTool {
     let active = false;
     let nextId = 1;
     let measurements: AngleMeasurement[] = [];
@@ -287,6 +294,16 @@ export function createAngleTool(
             name: `Angle ${m.id} · ${m.viewLabel}`,
             value: formatAngle(angleDegrees(m.a, m.v, m.c)),
         })),
+        getMeasurements: () => measurements.map(({ id, a, v, c, viewId }) => ({ id, a: [...a], v: [...v], c: [...c], viewId })),
+        setMeasurements(items) {
+            measurements = uniqueIds(items).map((m) => ({ ...m, viewLabel: viewports.find((vp) => vp.id === m.viewId)?.label ?? '' }));
+            nextId = Math.max(0, ...measurements.map((m) => m.id)) + 1;
+            draft = null;
+            dragging = null;
+            events.onChange();
+            updateHint();
+            scheduleRedraw();
+        },
         select(id) {
             selectedId = id;
             scheduleRedraw();

@@ -62,6 +62,8 @@ import {
 } from '../Tools/gradient_opacity';
 
 
+import type { CameraState } from '../state/serialization';
+
 export type RenderMode = 'Composite' | 'MIP' | 'MinIP' | 'Average' | 'Additive';
 
 /**
@@ -190,6 +192,7 @@ export class VolumeRenderer {
     private currentCtCmap = CT_COLOR_MAPS[0].name;
     private petDisplayRange?: [number, number];
     private petThreshold: number | null = null;
+    private rendersPaused = false;
     private readonly mouseStyle = vtkInteractorStyleManipulator.newInstance();
     private clipChangeCallback?: () => void;
     private ctWindow = CT_WL_PRESETS[0].window;
@@ -590,6 +593,41 @@ export class VolumeRenderer {
         return this.grw.getRenderer().getActiveCamera().getParallelProjection();
     }
 
+    getCameraState(): CameraState {
+        const camera = this.grw.getRenderer().getActiveCamera();
+        return {
+            position: [...camera.getPosition()] as Vec3,
+            focalPoint: [...camera.getFocalPoint()] as Vec3,
+            viewUp: [...camera.getViewUp()] as Vec3,
+            parallelProjection: camera.getParallelProjection(),
+            parallelScale: camera.getParallelScale(),
+        };
+    }
+
+    /** Restore a camera; fields left out stay as they are. False (camera unchanged) if it wouldn't look anywhere. */
+    setCameraState(state: Partial<CameraState>, rerender = true): boolean {
+        const next = { ...this.getCameraState(), ...state };
+        const view = next.focalPoint.map((c, i) => c - next.position[i]);
+        const [vx, vy, vz] = view;
+        const [ux, uy, uz] = next.viewUp;
+        const distance = Math.hypot(vx, vy, vz);
+        const sideways = Math.hypot(vy * uz - vz * uy, vz * ux - vx * uz, vx * uy - vy * ux);
+        if (distance < 1e-3 || sideways < 1e-3 * distance) return false;
+
+        this.rollAnimation = undefined;
+        const renderer = this.grw.getRenderer();
+        const camera = renderer.getActiveCamera();
+        camera.setParallelProjection(next.parallelProjection);
+        camera.setParallelScale(next.parallelScale);
+        camera.setFocalPoint(...next.focalPoint);
+        camera.setPosition(...next.position);
+        camera.setViewUp(...next.viewUp);
+        renderer.resetCameraClippingRange();
+        this.orientationCube.updateOrientation();
+        if (rerender) this.render();
+        return true;
+    }
+
     /** Animate a spin about the viewing direction; positive degrees turn the image clockwise on screen. */
     rollCamera(deg: number): void {
         const pending = this.rollAnimation ? this.rollAnimation.total - this.rollAnimation.applied : 0;
@@ -685,6 +723,31 @@ export class VolumeRenderer {
         this.croppingBox.reset();
     }
 
+    getCropState() {
+        return {
+            enabled: this.croppingBox.isCropEnabled(),
+            corners: this.croppingBox.getCorners(),
+            showHandles: this.croppingBox.areHandlesVisible(),
+        };
+    }
+
+    setCropCorners(corners: [Vec3, Vec3]): boolean {
+        return this.croppingBox.setCorners(corners);
+    }
+
+    getClipState() {
+        return {
+            enabled: this.clippingPlane.isEnabled(),
+            ...this.clippingPlane.getPlane(),
+            flipped: this.clippingPlane.isFlipped(),
+            showHandle: this.clippingPlane.areHandlesVisible(),
+        };
+    }
+
+    setClipPlane(plane: { origin?: Vec3; normal?: Vec3 }): void {
+        this.clippingPlane.setPlane(plane);
+    }
+
     setClipPlaneEnabled(enabled: boolean): void {
         this.clippingPlane.setEnabled(enabled);
     }
@@ -777,7 +840,19 @@ export class VolumeRenderer {
     }
 
 
+    /** Make many changes with a single render at the end. */
+    batch(changes: () => void): void {
+        this.rendersPaused = true;
+        try {
+            changes();
+        } finally {
+            this.rendersPaused = false;
+            this.render();
+        }
+    }
+
     render(): void {
+        if (this.rendersPaused) return;
         this.grw.getRenderWindow().render();
     }
 

@@ -1,5 +1,6 @@
 import type { Vec3 } from '../volume/VolumeStudy';
 import type { MeasureTool, MeasureToolEvents } from './measurements';
+import { uniqueIds, type SavedDistance } from '../state/serialization';
 
 export type RulerViewId = '3d' | 'axial' | 'coronal' | 'sagittal';
 
@@ -19,6 +20,12 @@ export interface RulerMeasurement {
     b: Vec3;
     viewId: RulerViewId;
     viewLabel: string;
+}
+
+export interface DistanceRulerTool extends MeasureTool {
+    getMeasurements(): SavedDistance[];
+    /** Replaces all distances. */
+    setMeasurements(items: SavedDistance[]): void;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -44,7 +51,7 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
 export function createDistanceRulerTool(
     viewports: RulerViewport[],
     events: MeasureToolEvents
-): MeasureTool {
+): DistanceRulerTool {
     let active = false;
     let nextId = 1;
     let measurements: RulerMeasurement[] = [];
@@ -322,6 +329,16 @@ export function createDistanceRulerTool(
             name: `Distance ${m.id} · ${m.viewLabel}`,
             value: `${worldDistanceMm(m.a, m.b).toFixed(1)} mm`,
         })),
+        getMeasurements: () => measurements.map(({ id, a, b, viewId }) => ({ id, a: [...a], b: [...b], viewId })),
+        setMeasurements(items) {
+            measurements = uniqueIds(items).map((m) => ({ ...m, viewLabel: viewports.find((vp) => vp.id === m.viewId)?.label ?? '' }));
+            nextId = Math.max(0, ...measurements.map((m) => m.id)) + 1;
+            draft = null;
+            dragging = null;
+            events.onChange();
+            updateHint();
+            scheduleRedraw();
+        },
         select(id) {
             selectedId = id;
             scheduleRedraw();

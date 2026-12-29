@@ -48,6 +48,13 @@ export class Choice<T extends string = string> {
         for (const btn of this.buttons()) btn.setAttribute('aria-pressed', String(btn.dataset.value === next));
     }
 
+    /** Press a button from code, as if the user had. */
+    choose(next: T): void {
+        if (next === this.current || !this.buttons().some((b) => b.dataset.value === next)) return;
+        this.value = next;
+        for (const cb of this.listeners) cb(next);
+    }
+
     onChange(cb: (value: T) => void): void {
         this.listeners.push(cb);
     }
@@ -117,6 +124,12 @@ export class SliderField {
         this.current = Math.min(Number(this.slider.max), Math.max(Number(this.slider.min), next));
         this.slider.value = String(this.current);
         this.syncBox();
+    }
+
+    /** Set the value and notify, as if the user had moved the slider. */
+    change(next: number): void {
+        this.value = next;
+        this.notify();
     }
 
     set disabled(disabled: boolean) {

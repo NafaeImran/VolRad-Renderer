@@ -36,6 +36,9 @@
         </a>
         <div class="topbar__end">
           <button id="shortcuts-btn" class="btn btn--tonal btn--round" type="button" aria-label="Keyboard and mouse shortcuts" title="Keyboard and mouse shortcuts">?</button>
+          <button id="import-state" class="btn btn--tonal" type="button" title="Restore a saved view onto the open study (.json)">Import state</button>
+          <button id="export-state" class="btn btn--tonal" type="button" title="Save the camera, colours, tools and measurements as a file (.json)">Export state</button>
+          <input type="file" id="state-input" accept=".json,application/json" hidden />
           <button id="load-test" class="btn btn--tonal">Load test PET</button>
           <button id="load-dicom" class="btn btn--solid">Open DICOM folder</button>
           <input type="file" id="dicom-input" multiple hidden />
@@ -58,6 +61,7 @@
         </dl>
         <h2>2D views</h2>
         <dl>
+          <div><dt><kbd>Click</kbd></dt><dd>Move the other slices to that point (Navigate, crosshairs on)</dd></div>
           <div><dt><kbd>Middle-drag</kbd></dt><dd>Pan (also left-drag in Navigate)</dd></div>
           <div><dt><kbd>Scroll</kbd></dt><dd>Zoom (also right-drag)</dd></div>
           <div><dt><kbd>Shift</kbd> + <kbd>Scroll</kbd></dt><dd>Previous or next slice</dd></div>
@@ -355,7 +359,7 @@
               <label class="menu__check"><input type="checkbox" id="show-legend" checked /> Legend</label>
               <label class="menu__check"><input type="checkbox" id="show-orientation" checked /> Orientation cube</label>
               <label class="menu__check"><input type="checkbox" id="show-probe" checked /> Hover probe</label>
-              <label id="crosshairs-item" class="menu__check" hidden><input type="checkbox" id="show-crosshairs" /> Crosshairs</label>
+              <label id="crosshairs-item" class="menu__check" title="Lines showing where the other slices are. Click a slice to move them." hidden><input type="checkbox" id="show-crosshairs" /> Crosshairs</label>
             </div>
             <span id="probe-readout" class="probe-readout"></span>
           </div>
@@ -512,6 +516,10 @@
           </div>
         </section>
       </main>
+    </div>
+    <div id="state-notice" class="notice" role="status" hidden>
+      <div id="state-notice-text"></div>
+      <button id="state-notice-close" class="icon-btn" type="button" aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
