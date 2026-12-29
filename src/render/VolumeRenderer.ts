@@ -6,6 +6,11 @@ import vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunction';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import vtkInteractorStyleManipulator from '@kitware/vtk.js/Interaction/Style/InteractorStyleManipulator';
+import vtkGestureCameraManipulator from '@kitware/vtk.js/Interaction/Manipulators/GestureCameraManipulator';
+import vtkMouseCameraTrackballPanManipulator from '@kitware/vtk.js/Interaction/Manipulators/MouseCameraTrackballPanManipulator';
+import vtkMouseCameraTrackballRotateManipulator from '@kitware/vtk.js/Interaction/Manipulators/MouseCameraTrackballRotateManipulator';
+import vtkMouseCameraTrackballZoomManipulator from '@kitware/vtk.js/Interaction/Manipulators/MouseCameraTrackballZoomManipulator';
 import { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 
 
@@ -56,6 +61,8 @@ import {
     type GradientOpacityState,
 } from '../Tools/gradient_opacity';
 
+
+import type { CameraState } from '../state/serialization';
 
 export type RenderMode = 'Composite' | 'MIP' | 'MinIP' | 'Average' | 'Additive';
 
@@ -184,6 +191,10 @@ export class VolumeRenderer {
     private currentCmap?: string;
     private currentCtCmap = CT_COLOR_MAPS[0].name;
     private petDisplayRange?: [number, number];
+    private petThreshold: number | null = null;
+    private rendersPaused = false;
+    private readonly mouseStyle = vtkInteractorStyleManipulator.newInstance();
+    private clipChangeCallback?: () => void;
     private ctWindow = CT_WL_PRESETS[0].window;
     private ctLevel = CT_WL_PRESETS[0].level;
     private fused = false;
@@ -201,6 +212,7 @@ export class VolumeRenderer {
 
         this.grw.setContainer(container);
         this.grw.resize();
+        this.setUpMouse();
 
         new ResizeObserver(() => this.grw?.resize()).observe(container);
 
@@ -233,7 +245,10 @@ export class VolumeRenderer {
         this.clippingPlane = createClippingPlane(
             this.grw.getRenderer(),
             this.mapper,
-            () => this.render()
+            () => {
+                this.clipChangeCallback?.();
+                this.render();
+            }
         );
         this.isosurfaces = createIsosurfaceTool(this.grw.getRenderer(), () => this.render());
 
@@ -254,8 +269,31 @@ export class VolumeRenderer {
         container.addEventListener('wheel', pauseOnInteraction, { capture: true, passive: true });
     }
 
+    /**
+     * Right-drag orbits, so the left button stays free for the active tool; with no tool it orbits
+     * too. Alt + left-drag orbits (trackpads), middle-drag pans, the wheel and Alt + right-drag zoom.
+     */
+    private setUpMouse(): void {
+        const style = this.mouseStyle;
+        style.addMouseManipulator(vtkMouseCameraTrackballRotateManipulator.newInstance({ button: 1 }));
+        style.addMouseManipulator(vtkMouseCameraTrackballRotateManipulator.newInstance({ button: 1, alt: true }));
+        style.addMouseManipulator(vtkMouseCameraTrackballRotateManipulator.newInstance({ button: 3 }));
+        style.addMouseManipulator(vtkMouseCameraTrackballPanManipulator.newInstance({ button: 2 }));
+        style.addMouseManipulator(vtkMouseCameraTrackballPanManipulator.newInstance({ button: 1, shift: true }));
+        style.addMouseManipulator(vtkMouseCameraTrackballZoomManipulator.newInstance({ button: 3, alt: true }));
+        style.addMouseManipulator(vtkMouseCameraTrackballZoomManipulator.newInstance({ dragEnabled: false, scrollEnabled: true }));
+        // Pinching a trackpad arrives as Ctrl + wheel.
+        style.addMouseManipulator(
+            vtkMouseCameraTrackballZoomManipulator.newInstance({ dragEnabled: false, scrollEnabled: true, control: true })
+        );
+        style.addGestureManipulator(vtkGestureCameraManipulator.newInstance());
+        this.grw.getInteractor().setInteractorStyle(style);
+    }
+
     setStudy(study: VolumeStudy) {
         this.study = study;
+        const pb = worldBounds(study.pet.geometry);
+        this.mouseStyle.setCenterOfRotation([(pb[0] + pb[1]) / 2, (pb[2] + pb[3]) / 2, (pb[4] + pb[5]) / 2]);
 
         const fusedImage = study.ct ? ctFuser(study) : undefined;
         this.fused = fusedImage !== undefined;
@@ -315,7 +353,7 @@ export class VolumeRenderer {
 
         const [low, high] = study.pet.range;
         applyColor(COLOR_MAPS[0].build([low, high]), this.colorTransferFunction);
-        applyOpacity(defaultOpacity([low, high]), this.opacityTransferFunction);
+        this.applyPetOpacity([low, high]);
         this.setAirThreshold(low + DEFAULT_AIR_FRACTION * (high - low), false);
         this.updateComponentWeights();
         applyGradientOpacity(
@@ -477,8 +515,16 @@ export class VolumeRenderer {
         const r = this.effectivePetRange();
         const cmap = COLOR_MAPS.find((p) => p.name === this.currentCmap) ?? COLOR_MAPS[0];
         applyColor(cmap.build(r), this.colorTransferFunction);
-        applyOpacity(defaultOpacity(r), this.opacityTransferFunction);
+        this.applyPetOpacity(r);
         if (rerender) this.render();
+    }
+
+    /** The SUV threshold's cut-off while it is on, otherwise the default curve (the opacity editor then applies the user's). */
+    private applyPetOpacity(range: [number, number]): void {
+        const curve = this.petThreshold !== null && this.study
+            ? buildThresholdOpacity(this.study.pet.range, this.petThreshold)
+            : defaultOpacity(range);
+        applyOpacity(curve, this.opacityTransferFunction);
     }
 
     getPetDisplayRange(): [number, number] {
@@ -545,6 +591,41 @@ export class VolumeRenderer {
 
     getParallelProjection(): boolean {
         return this.grw.getRenderer().getActiveCamera().getParallelProjection();
+    }
+
+    getCameraState(): CameraState {
+        const camera = this.grw.getRenderer().getActiveCamera();
+        return {
+            position: [...camera.getPosition()] as Vec3,
+            focalPoint: [...camera.getFocalPoint()] as Vec3,
+            viewUp: [...camera.getViewUp()] as Vec3,
+            parallelProjection: camera.getParallelProjection(),
+            parallelScale: camera.getParallelScale(),
+        };
+    }
+
+    /** Restore a camera; fields left out stay as they are. False (camera unchanged) if it wouldn't look anywhere. */
+    setCameraState(state: Partial<CameraState>, rerender = true): boolean {
+        const next = { ...this.getCameraState(), ...state };
+        const view = next.focalPoint.map((c, i) => c - next.position[i]);
+        const [vx, vy, vz] = view;
+        const [ux, uy, uz] = next.viewUp;
+        const distance = Math.hypot(vx, vy, vz);
+        const sideways = Math.hypot(vy * uz - vz * uy, vz * ux - vx * uz, vx * uy - vy * ux);
+        if (distance < 1e-3 || sideways < 1e-3 * distance) return false;
+
+        this.rollAnimation = undefined;
+        const renderer = this.grw.getRenderer();
+        const camera = renderer.getActiveCamera();
+        camera.setParallelProjection(next.parallelProjection);
+        camera.setParallelScale(next.parallelScale);
+        camera.setFocalPoint(...next.focalPoint);
+        camera.setPosition(...next.position);
+        camera.setViewUp(...next.viewUp);
+        renderer.resetCameraClippingRange();
+        this.orientationCube.updateOrientation();
+        if (rerender) this.render();
+        return true;
     }
 
     /** Animate a spin about the viewing direction; positive degrees turn the image clockwise on screen. */
@@ -642,6 +723,31 @@ export class VolumeRenderer {
         this.croppingBox.reset();
     }
 
+    getCropState() {
+        return {
+            enabled: this.croppingBox.isCropEnabled(),
+            corners: this.croppingBox.getCorners(),
+            showHandles: this.croppingBox.areHandlesVisible(),
+        };
+    }
+
+    setCropCorners(corners: [Vec3, Vec3]): boolean {
+        return this.croppingBox.setCorners(corners);
+    }
+
+    getClipState() {
+        return {
+            enabled: this.clippingPlane.isEnabled(),
+            ...this.clippingPlane.getPlane(),
+            flipped: this.clippingPlane.isFlipped(),
+            showHandle: this.clippingPlane.areHandlesVisible(),
+        };
+    }
+
+    setClipPlane(plane: { origin?: Vec3; normal?: Vec3 }): void {
+        this.clippingPlane.setPlane(plane);
+    }
+
     setClipPlaneEnabled(enabled: boolean): void {
         this.clippingPlane.setEnabled(enabled);
     }
@@ -656,6 +762,15 @@ export class VolumeRenderer {
 
     snapClipPlane(axis: SnapAxis): void {
         this.clippingPlane.snapToAxis(axis);
+    }
+
+    getClipAxis(): SnapAxis | null {
+        return this.clippingPlane.getAxis();
+    }
+
+    /** Called whenever the clipping plane moves, also when its handles are dragged. */
+    onClipChange(cb: () => void): void {
+        this.clipChangeCallback = cb;
     }
 
     getIsosurfaces(): IsosurfaceTool {
@@ -725,14 +840,26 @@ export class VolumeRenderer {
     }
 
 
+    /** Make many changes with a single render at the end. */
+    batch(changes: () => void): void {
+        this.rendersPaused = true;
+        try {
+            changes();
+        } finally {
+            this.rendersPaused = false;
+            this.render();
+        }
+    }
+
     render(): void {
+        if (this.rendersPaused) return;
         this.grw.getRenderWindow().render();
     }
 
-    //apply a hard SUV cutoff mask to the PET opacity transfer function
+    //apply a hard SUV cutoff mask to the PET opacity; null leaves the curve to the opacity editor
     setPetThreshold(cutoff: number | null, rerender = true): void {
-        if (!this.study || cutoff === null) return;
-        applyOpacity(buildThresholdOpacity(this.study.pet.range, cutoff), this.opacityTransferFunction);
+        this.petThreshold = cutoff;
+        if (cutoff !== null) this.applyPetOpacity(this.effectivePetRange());
         if (rerender) this.render();
     }
 
