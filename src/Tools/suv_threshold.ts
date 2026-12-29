@@ -1,5 +1,6 @@
 import type { OpacityPoint } from '../render/transferFunctions';
 import type { VolumeChannel } from '../volume/VolumeStudy';
+import { trimNumber, type Choice, type SliderField } from '../ui/controls';
 
 export type ThresholdMode = 'absolute' | 'relative';
 
@@ -15,6 +16,8 @@ export interface SuvThresholdControl {
     setChannel(pet: VolumeChannel): void;
     isEnabled(): boolean;
     getCutoff(): number | null;
+    /** e.g. "≥ 2.5 SUVbw", or "Off". */
+    describe(): string;
 }
 
 //convert slider value to an actual scalar cutoff based on absolute vs % of SUVmax mode
@@ -81,17 +84,12 @@ export function buildThresholdOpacity(
 //wire up the SUV threshold enable switch, mode picker, cutoff slider, and stats readout
 export function createSuvThresholdControl(
     enabledCheckbox: HTMLInputElement,
-    modeSelect: HTMLSelectElement,
-    valueSlider: HTMLInputElement,
-    valueReadout: HTMLElement,
+    modeChoice: Choice<ThresholdMode>,
+    valueField: SliderField,
+    cutoffReadout: HTMLElement,
     statsEl: HTMLElement,
     onChange: (cutoff: number | null) => void
 ): SuvThresholdControl {
-    modeSelect.innerHTML = '';
-    modeSelect.add(new Option('Absolute (SUV)', 'absolute'));
-    modeSelect.add(new Option('Relative (% SUVmax)', 'relative'));
-    modeSelect.value = 'absolute';
-
     let pet: VolumeChannel | undefined;
     let enabled = false;
     let mode: ThresholdMode = 'absolute';
@@ -105,45 +103,46 @@ export function createSuvThresholdControl(
 
     const syncSliderRange = () => {
         if (mode === 'relative') {
-            valueSlider.min = '0';
-            valueSlider.max = '100';
-            valueSlider.step = '1';
-            valueSlider.value = String(Math.round(relValue));
+            valueField.setRange(0, 100, 1);
+            valueField.setUnit('% of max');
+            valueField.value = relValue;
         } else {
             const hi = pet ? Math.max(1, pet.range[1]) : 20;
-            const step = hi >= 200 ? 1 : 0.1;
             absValue = Math.min(hi, Math.max(0, absValue));
-            valueSlider.min = '0';
-            valueSlider.max = String(hi);
-            valueSlider.step = String(step);
-            valueSlider.value = String(absValue);
+            valueField.setRange(0, hi, hi >= 200 ? 1 : 0.1);
+            valueField.setUnit(pet?.units ?? 'SUVbw');
+            valueField.value = absValue;
         }
     };
 
-    const syncUI = () => {
-        modeSelect.disabled = !enabled;
-        valueSlider.disabled = !enabled;
-
+    const formatValue = (v: number): string => {
         const units = pet?.units ?? 'SUVbw';
-        const petMax = pet?.range[1] ?? 0;
-        const cutoff = resolveCutoff(mode, mode === 'relative' ? relValue : absValue, petMax);
-        const cutoffStr = units === 'Bq/ml' ? `${Math.round(cutoff)} ${units}` : `${cutoff.toFixed(2)} ${units}`;
+        return units === 'Bq/ml' ? `${Math.round(v)} ${units}` : `${trimNumber(v)} ${units}`;
+    };
 
-        if (mode === 'relative') {
-            valueReadout.textContent = `${Math.round(relValue)}% · ≥ ${cutoffStr}`;
-        } else {
-            valueReadout.textContent = `≥ ${cutoffStr}`;
-        }
+    const syncUI = () => {
+        const cutoff = getActiveCutoff();
+        // In % mode, say what the percentage comes to.
+        cutoffReadout.textContent = cutoff !== null && mode === 'relative' ? `≥ ${formatValue(cutoff)}` : '';
 
-        if (!enabled || !pet) {
-            statsEl.textContent = 'Off — showing full PET opacity curve';
-            return;
-        }
-
+        statsEl.replaceChildren();
+        if (cutoff === null || !pet) return;
         const stats = computeThresholdStats(pet, cutoff);
-        const meanStr = units === 'Bq/ml' ? `${Math.round(stats.mean)}` : stats.mean.toFixed(2);
-        statsEl.textContent =
-            `${stats.voxelCount.toLocaleString()} voxels · ${stats.volumeMl.toFixed(1)} mL · mean ${meanStr} ${units}`;
+        const rows = [
+            ['Voxels', stats.voxelCount.toLocaleString()],
+            ['Volume', `${stats.volumeMl.toFixed(1)} mL`],
+            ['Mean', formatValue(stats.mean)],
+        ];
+        for (const [label, value] of rows) {
+            const row = document.createElement('div');
+            row.className = 'stat-row';
+            const name = document.createElement('span');
+            name.textContent = label;
+            const strong = document.createElement('strong');
+            strong.textContent = value;
+            row.append(name, strong);
+            statsEl.append(row);
+        }
     };
 
     const notify = () => {
@@ -156,14 +155,13 @@ export function createSuvThresholdControl(
         notify();
     });
 
-    modeSelect.addEventListener('change', () => {
-        mode = modeSelect.value as ThresholdMode;
+    modeChoice.onChange((next) => {
+        mode = next;
         syncSliderRange();
         notify();
     });
 
-    valueSlider.addEventListener('input', () => {
-        const v = Number(valueSlider.value);
+    valueField.onInput((v) => {
         if (mode === 'relative') relValue = v;
         else absValue = v;
         notify();
@@ -186,5 +184,9 @@ export function createSuvThresholdControl(
         },
         isEnabled: () => enabled,
         getCutoff: getActiveCutoff,
+        describe() {
+            const cutoff = getActiveCutoff();
+            return cutoff === null ? 'Off' : `≥ ${formatValue(cutoff)}`;
+        },
     };
 }

@@ -1,4 +1,5 @@
 import type vtkVolumeProperty from '@kitware/vtk.js/Rendering/Core/VolumeProperty';
+import { trimNumber, type SliderField } from '../ui/controls';
 
 export type GradientTarget = 'both' | 'ct' | 'pet';
 
@@ -15,6 +16,8 @@ export interface GradientOpacityState {
 export interface GradientOpacityControl {
     getState(): GradientOpacityState;
     setCtAvailable(available: boolean): void;
+    /** e.g. "PET · 2–15%", or "Off". */
+    describe(): string;
 }
 
 export const DEFAULT_GRADIENT_OPACITY: GradientOpacityState = {
@@ -71,12 +74,9 @@ export function applyGradientOpacity(
 export function createGradientOpacityControl(
     enabledCheckbox: HTMLInputElement,
     targetSelect: HTMLSelectElement,
-    minGradSlider: HTMLInputElement,
-    maxGradSlider: HTMLInputElement,
-    minOpacitySlider: HTMLInputElement,
-    minGradReadout: HTMLElement,
-    maxGradReadout: HTMLElement,
-    minOpacityReadout: HTMLElement,
+    minGradField: SliderField,
+    maxGradField: SliderField,
+    minOpacityField: SliderField,
     onChange: (state: GradientOpacityState) => void
 ): GradientOpacityControl {
     targetSelect.innerHTML = '';
@@ -90,19 +90,12 @@ export function createGradientOpacityControl(
     const syncUI = () => {
         enabledCheckbox.checked = state.enabled;
         targetSelect.value = ctAvailable ? state.target : 'pet';
-        targetSelect.disabled = !state.enabled || !ctAvailable;
+        targetSelect.options[0].disabled = !ctAvailable;
+        targetSelect.options[1].disabled = !ctAvailable;
 
-        minGradSlider.disabled = !state.enabled;
-        maxGradSlider.disabled = !state.enabled;
-        minOpacitySlider.disabled = !state.enabled;
-
-        minGradSlider.value = String(state.minGradPct);
-        maxGradSlider.value = String(state.maxGradPct);
-        minOpacitySlider.value = String(Math.round(state.minOpacity * 100));
-
-        minGradReadout.textContent = `${state.minGradPct.toFixed(1)}%`;
-        maxGradReadout.textContent = `${state.maxGradPct.toFixed(1)}%`;
-        minOpacityReadout.textContent = `${Math.round(state.minOpacity * 100)}%`;
+        minGradField.value = state.minGradPct;
+        maxGradField.value = state.maxGradPct;
+        minOpacityField.value = Math.round(state.minOpacity * 100);
     };
 
     const emit = () => {
@@ -120,24 +113,24 @@ export function createGradientOpacityControl(
         emit();
     });
 
-    minGradSlider.addEventListener('input', () => {
-        state.minGradPct = Number(minGradSlider.value);
+    minGradField.onInput((pct) => {
+        state.minGradPct = pct;
         if (state.maxGradPct <= state.minGradPct) {
             state.maxGradPct = Math.min(100, state.minGradPct + 1);
         }
         emit();
     });
 
-    maxGradSlider.addEventListener('input', () => {
-        state.maxGradPct = Number(maxGradSlider.value);
+    maxGradField.onInput((pct) => {
+        state.maxGradPct = pct;
         if (state.minGradPct >= state.maxGradPct) {
             state.minGradPct = Math.max(0, state.maxGradPct - 1);
         }
         emit();
     });
 
-    minOpacitySlider.addEventListener('input', () => {
-        state.minOpacity = Number(minOpacitySlider.value) / 100;
+    minOpacityField.onInput((pct) => {
+        state.minOpacity = pct / 100;
         emit();
     });
 
@@ -148,6 +141,11 @@ export function createGradientOpacityControl(
         setCtAvailable(available: boolean) {
             ctAvailable = available;
             syncUI();
+        },
+        describe() {
+            if (!state.enabled) return 'Off';
+            const target = !ctAvailable || state.target === 'pet' ? 'PET' : state.target === 'ct' ? 'CT' : 'CT + PET';
+            return `${target} · ${trimNumber(state.minGradPct)}–${trimNumber(state.maxGradPct)}%`;
         },
     };
 }

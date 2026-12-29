@@ -99,6 +99,7 @@ export function buildColorPoints(
 //wire up interactive gradient bar, draggable RGB stops, invert, and log scale controls
 export function createColorMapEditorControl(
     barEl: HTMLElement,
+    stopActionsEl: HTMLElement,
     colorInput: HTMLInputElement,
     stopLabelEl: HTMLElement,
     addBtn: HTMLButtonElement,
@@ -109,6 +110,10 @@ export function createColorMapEditorControl(
     onChange: () => void,
     presets: ColorMap[] = COLOR_MAPS
 ): ColorMapEditorControl {
+    let presetName = COLOR_MAPS[0].name;
+    let stops: ColorStop[] = COLOR_MAPS[0].stops.map((s) => ({ ...s }));
+    // -1 = no stop selected, which hides the colour picker and Delete
+    let selectedIndex = -1;
     let presetName = presets[0].name;
     let stops: ColorStop[] = presets[0].stops.map((s) => ({ ...s }));
     let selectedIndex = 0;
@@ -197,16 +202,40 @@ export function createColorMapEditorControl(
             const displayT = invert ? 1 - s.t : s.t;
             btn.style.left = `${displayT * 100}%`;
             btn.style.background = rgbToHex(s.r, s.g, s.b);
-            btn.title = `Stop ${idx + 1} · ${formatVal(stopValue(displayT))} ${units} — drag to move`;
+            btn.title = `Stop ${idx + 1} · ${formatVal(stopValue(displayT))} ${units} · drag or use ← → to move`;
+            btn.setAttribute('aria-label', `Colour stop ${idx + 1} at ${formatVal(stopValue(displayT))} ${units}`);
+            btn.setAttribute('aria-pressed', String(idx === selectedIndex));
+
+            const select = () => {
+                selectedIndex = idx;
+                // Restyle in place: rebuilding the buttons would drop the pointer capture and focus.
+                Array.from(track.children).forEach((el, i) => {
+                    el.classList.toggle('cmap-stop--selected', i === idx);
+                    el.setAttribute('aria-pressed', String(i === idx));
+                });
+                syncControls();
+            };
+            btn.addEventListener('click', select);
+            btn.addEventListener('keydown', (e) => {
+                const step = e.key === 'ArrowLeft' ? -0.01 : e.key === 'ArrowRight' ? 0.01 : 0;
+                if (!step) return;
+                e.preventDefault();
+                const moved = stops[idx];
+                moved.t = clamp01(moved.t + (invert ? -step : step));
+                stops.sort((a, b) => a.t - b.t);
+                selectedIndex = stops.indexOf(moved);
+                syncUI();
+                onChange();
+                (track.children[selectedIndex] as HTMLElement).focus();
+            });
 
             btn.addEventListener('pointerdown', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                selectedIndex = idx;
                 draggingIndex = idx;
                 btn.setPointerCapture(e.pointerId);
-                syncControls();
-                syncHandles();
+                select();
+                btn.focus();
             });
 
             btn.addEventListener('pointermove', (e) => {
@@ -239,14 +268,11 @@ export function createColorMapEditorControl(
 
     const syncControls = () => {
         const sel = stops[selectedIndex];
+        stopActionsEl.hidden = !sel;
         if (sel) {
             const displayT = invert ? 1 - sel.t : sel.t;
             colorInput.value = rgbToHex(sel.r, sel.g, sel.b);
-            colorInput.disabled = false;
             stopLabelEl.textContent = `${formatVal(stopValue(displayT))} ${units}`;
-        } else {
-            colorInput.disabled = true;
-            stopLabelEl.textContent = 'Stop';
         }
         deleteBtn.disabled = stops.length <= 2;
     };
@@ -270,9 +296,16 @@ export function createColorMapEditorControl(
         onChange();
     };
 
+    //clicking the bar itself puts the selected stop's controls away
+    canvas.addEventListener('click', () => {
+        selectedIndex = -1;
+        syncHandles();
+        syncControls();
+    });
+
     //double-click gradient bar to insert a stop at that position
-    barEl.addEventListener('dblclick', (e) => {
-        const rect = barEl.getBoundingClientRect();
+    canvas.addEventListener('dblclick', (e) => {
+        const rect = canvas.getBoundingClientRect();
         if (rect.width <= 0) return;
         const rawT = clamp01((e.clientX - rect.left) / rect.width);
         addStopAt(invert ? 1 - rawT : rawT);
@@ -291,18 +324,19 @@ export function createColorMapEditorControl(
     });
 
     addBtn.onclick = () => {
-        //insert halfway between selected stop and its neighbor
-        const cur = stops[selectedIndex];
-        const nextIdx = selectedIndex < stops.length - 1 ? selectedIndex + 1 : selectedIndex - 1;
+        //insert halfway between the selected stop (or the first) and its neighbor
+        const from = Math.max(0, selectedIndex);
+        const cur = stops[from];
+        const nextIdx = from < stops.length - 1 ? from + 1 : from - 1;
         const neighbor = stops[nextIdx];
         const midT = cur && neighbor ? (cur.t + neighbor.t) / 2 : 0.5;
         addStopAt(midT);
     };
 
     deleteBtn.onclick = () => {
-        if (stops.length <= 2) return;
+        if (stops.length <= 2 || selectedIndex < 0) return;
         stops.splice(selectedIndex, 1);
-        selectedIndex = Math.min(selectedIndex, stops.length - 1);
+        selectedIndex = -1;
         syncUI();
         onChange();
     };
@@ -310,7 +344,7 @@ export function createColorMapEditorControl(
     resetBtn.onclick = () => {
         const preset = presets.find((p) => p.name === presetName) ?? presets[0];
         stops = preset.stops.map((s) => ({ ...s }));
-        selectedIndex = 0;
+        selectedIndex = -1;
         invert = false;
         logScale = false;
         invertCheckbox.checked = false;
@@ -339,7 +373,7 @@ export function createColorMapEditorControl(
         setState(state: ColorMapEditorState) {
             presetName = state.presetName;
             stops = state.stops.map((s) => ({ ...s }));
-            selectedIndex = 0;
+            selectedIndex = -1;
             invert = invertCheckbox.checked = state.invert;
             logScale = logCheckbox.checked = state.logScale;
             syncUI();
@@ -350,7 +384,7 @@ export function createColorMapEditorControl(
             if (!preset) return;
             presetName = preset.name;
             stops = preset.stops.map((s) => ({ ...s }));
-            selectedIndex = 0;
+            selectedIndex = -1;
             syncUI();
             if (notify) onChange();
         },
