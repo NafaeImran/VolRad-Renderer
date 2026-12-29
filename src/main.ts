@@ -793,12 +793,43 @@ const loadDicomButton = document.getElementById('load-dicom') as HTMLButtonEleme
 const dicomInput = document.getElementById('dicom-input') as HTMLInputElement;
 dicomInput.webkitdirectory = true;
 
-loadDicomButton.onclick = () => dicomInput.click();
+const EMPTY_FOLDER_WARNING =
+    'No readable files were found in the selected folder.\n\n' +
+    'On Windows, the browser skips files whose path exceeds 260 characters. ' +
+    'Try moving the DICOM folder to a shorter path (e.g. C:\\dicom) and loading it again.';
+
+let dicomPickerPending = false;
+
+loadDicomButton.onclick = () => {
+    dicomPickerPending = true;
+    dicomInput.click();
+};
+
+// clear pending flag when the user explicitly cancels the OS folder picker
+dicomInput.addEventListener('cancel', () => {
+    dicomPickerPending = false;
+});
+
+// Chromium can close the folder picker without firing change or cancel if every file was skipped (>260 char paths on Windows)
+if ('oncancel' in dicomInput) {
+    window.addEventListener('focus', () => {
+        if (!dicomPickerPending) return;
+        window.setTimeout(() => {
+            if (!dicomPickerPending) return;
+            dicomPickerPending = false;
+            alert(EMPTY_FOLDER_WARNING);
+        }, 500);
+    });
+}
 
 dicomInput.onchange = async () => {
+    dicomPickerPending = false;
     const files = Array.from(dicomInput.files ?? []);
     dicomInput.value = ''; // allow re-selecting the same folder
-    if (files.length === 0) return;
+    if (files.length === 0) {
+        alert(EMPTY_FOLDER_WARNING);
+        return;
+    }
 
     loadDicomButton.disabled = true;
     loadTestButton.disabled = true;
