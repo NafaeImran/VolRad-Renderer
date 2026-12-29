@@ -1,4 +1,4 @@
-import { COLOR_MAPS, type ColorPoint, type ColorStop } from '../render/transferFunctions';
+import { COLOR_MAPS, type ColorMap, type ColorPoint, type ColorStop } from '../render/transferFunctions';
 
 export interface ColorMapOptions {
     invert: boolean;
@@ -107,12 +107,16 @@ export function createColorMapEditorControl(
     resetBtn: HTMLButtonElement,
     invertCheckbox: HTMLInputElement,
     logCheckbox: HTMLInputElement,
-    onChange: () => void
+    onChange: () => void,
+    presets: ColorMap[] = COLOR_MAPS
 ): ColorMapEditorControl {
     let presetName = COLOR_MAPS[0].name;
     let stops: ColorStop[] = COLOR_MAPS[0].stops.map((s) => ({ ...s }));
     // -1 = no stop selected, which hides the colour picker and Delete
     let selectedIndex = -1;
+    let presetName = presets[0].name;
+    let stops: ColorStop[] = presets[0].stops.map((s) => ({ ...s }));
+    let selectedIndex = 0;
     let invert = false;
     let logScale = false;
     let draggingIndex: number | null = null;
@@ -338,7 +342,7 @@ export function createColorMapEditorControl(
     };
 
     resetBtn.onclick = () => {
-        const preset = COLOR_MAPS.find((p) => p.name === presetName) ?? COLOR_MAPS[0];
+        const preset = presets.find((p) => p.name === presetName) ?? presets[0];
         stops = preset.stops.map((s) => ({ ...s }));
         selectedIndex = -1;
         invert = false;
@@ -376,7 +380,7 @@ export function createColorMapEditorControl(
             onChange();
         },
         loadPreset(name: string, notify = true) {
-            const preset = COLOR_MAPS.find((p) => p.name === name);
+            const preset = presets.find((p) => p.name === name);
             if (!preset) return;
             presetName = preset.name;
             stops = preset.stops.map((s) => ({ ...s }));

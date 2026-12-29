@@ -63,6 +63,9 @@ const renderer = new VolumeRenderer(document.getElementById('view')!);
 const infoEl = document.getElementById('info') as HTMLParagraphElement;
 const opacityEditorEl = document.getElementById('opacity-editor')!;
 const opacityLockNoteEl = document.getElementById('opacity-lock-note')!;
+const ctWlCardEl = document.getElementById('ct-wl-card')!;
+const ctCmapCardEl = document.getElementById('ct-cmap-card')!;
+const ctOpacityCardEl = document.getElementById('ct-opacity-card')!;
 const ctOpacityEditorEl = document.getElementById('ct-opacity-editor')!;
 const scalarBarEl = document.getElementById('scalar-bar')!;
 const scalarBar = createScalarBarOverlay(scalarBarEl);
@@ -135,7 +138,38 @@ const ctColorMapSelect = document.getElementById('ct-colormap') as HTMLSelectEle
 for (const c of CT_COLOR_MAPS)
     ctColorMapSelect.add(new Option(c.name, c.name));
 ctColorMapSelect.value = CT_COLOR_MAPS[0].name;
-ctColorMapSelect.onchange = () => {renderer.setCtColorMap(ctColorMapSelect.value); ctOpacityEditor?.refresh(); updateScalarBar(); renderer.render();};
+
+const ctCmapBarEl = document.getElementById('ct-cmap-bar')!;
+const ctCmapStopColorInput = document.getElementById('ct-cmap-stop-color') as HTMLInputElement;
+const ctCmapStopLabelEl = document.getElementById('ct-cmap-stop-label')!;
+const ctCmapAddStopBtn = document.getElementById('ct-cmap-add-stop') as HTMLButtonElement;
+const ctCmapDelStopBtn = document.getElementById('ct-cmap-del-stop') as HTMLButtonElement;
+const ctCmapResetBtn = document.getElementById('ct-cmap-reset') as HTMLButtonElement;
+const ctCmapInvertCheckbox = document.getElementById('ct-cmap-invert') as HTMLInputElement;
+const ctCmapLogCheckbox = document.getElementById('ct-cmap-log') as HTMLInputElement;
+
+function applyCtColorMap(rerender = true): void {
+    const range = windowLevelRange(renderer.getCtWindow(), renderer.getCtLevel());
+    renderer.setCtColorPoints(ctColorMapEditor.buildPoints(range), false);
+    ctOpacityEditor?.refresh();
+    updateScalarBar();
+    if (rerender) renderer.render();
+}
+
+const ctColorMapEditor = createColorMapEditorControl(
+    ctCmapBarEl,
+    ctCmapStopColorInput,
+    ctCmapStopLabelEl,
+    ctCmapAddStopBtn,
+    ctCmapDelStopBtn,
+    ctCmapResetBtn,
+    ctCmapInvertCheckbox,
+    ctCmapLogCheckbox,
+    () => applyCtColorMap(true),
+    CT_COLOR_MAPS
+);
+
+ctColorMapSelect.onchange = () => ctColorMapEditor.loadPreset(ctColorMapSelect.value);
 
 
 // PET SUV Range Rescaling Logic
@@ -239,6 +273,11 @@ const ctWindowLevel = createCtWindowLevelControl(
         // Window/level also sets the CT opacity in 3D, so the editor shows that curve.
         ctOpacityEditor?.showCurve(buildCtWindowOpacity(w, l));
         updateScalarBar();
+        renderer.setCtWindowLevel(w, l, false);
+        const range = windowLevelRange(w, l);
+        const study = renderer.getStudy();
+        ctColorMapEditor.setRange(range, study?.ct?.units ?? 'HU');
+        applyCtColorMap(true);
     },
     renderer.getCtWindow(),
     renderer.getCtLevel()
@@ -773,10 +812,17 @@ function showStudy(study: VolumeStudy): void {
     byId('ct-tf-empty').hidden = ctAvailable;
     byId('channels-note').hidden = ctAvailable;
     for (const el of document.querySelectorAll('[data-pet-unit]')) el.textContent = study.pet.units;
+    ctColorMapSelect.disabled = !ctAvailable;
+    ctWlCardEl.hidden = !ctAvailable;
+    ctCmapCardEl.hidden = !ctAvailable;
+    ctWindowLevel.setEnabled(ctAvailable);
     gradientOpacity.setCtAvailable(ctAvailable);
     if (ctAvailable) {
         renderer.setCtColorMap(ctColorMapSelect.value);
         renderer.setCtWindowLevel(ctWindowLevel.getWindow(), ctWindowLevel.getLevel(), false);
+        const ctRange = windowLevelRange(renderer.getCtWindow(), renderer.getCtLevel());
+        ctColorMapEditor.setRange(ctRange, study.ct.units);
+        renderer.setCtColorPoints(ctColorMapEditor.buildPoints(ctRange), false);
     }
     showPetCheckbox.checked = true;
     showCtCheckbox.checked = ctAvailable;
@@ -1131,12 +1177,43 @@ const loadDicomButton = document.getElementById('load-dicom') as HTMLButtonEleme
 const dicomInput = document.getElementById('dicom-input') as HTMLInputElement;
 dicomInput.webkitdirectory = true;
 
-loadDicomButton.onclick = () => dicomInput.click();
+const EMPTY_FOLDER_WARNING =
+    'No readable files were found in the selected folder.\n\n' +
+    'On Windows, the browser skips files whose path exceeds 260 characters. ' +
+    'Try moving the DICOM folder to a shorter path (e.g. C:\\dicom) and loading it again.';
+
+let dicomPickerPending = false;
+
+loadDicomButton.onclick = () => {
+    dicomPickerPending = true;
+    dicomInput.click();
+};
+
+// clear pending flag when the user explicitly cancels the OS folder picker
+dicomInput.addEventListener('cancel', () => {
+    dicomPickerPending = false;
+});
+
+// Chromium can close the folder picker without firing change or cancel if every file was skipped (>260 char paths on Windows)
+if ('oncancel' in dicomInput) {
+    window.addEventListener('focus', () => {
+        if (!dicomPickerPending) return;
+        window.setTimeout(() => {
+            if (!dicomPickerPending) return;
+            dicomPickerPending = false;
+            alert(EMPTY_FOLDER_WARNING);
+        }, 500);
+    });
+}
 
 dicomInput.onchange = async () => {
+    dicomPickerPending = false;
     const files = Array.from(dicomInput.files ?? []);
     dicomInput.value = ''; // allow re-selecting the same folder
-    if (files.length === 0) return;
+    if (files.length === 0) {
+        alert(EMPTY_FOLDER_WARNING);
+        return;
+    }
 
     loadDicomButton.disabled = true;
     loadTestButton.disabled = true;

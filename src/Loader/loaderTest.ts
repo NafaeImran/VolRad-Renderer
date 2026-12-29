@@ -121,8 +121,13 @@ console.log(`Case: ${caseId}`);
 
 // ---------- 1. parseFile ----------
 
+// Windows MAX_PATH (260 chars) breaks fs.openAsBlob on deeply nested DICOM UID folders
+function toLongPath(p: string): string {
+    return process.platform === 'win32' && !p.startsWith('\\\\?\\') ? `\\\\?\\${p}` : p;
+}
+
 const paths = listFiles(dataDir);
-const blobs = await Promise.all(paths.map((p) => fs.openAsBlob(p)));
+const blobs = await Promise.all(paths.map((p) => fs.openAsBlob(toLongPath(p))));
 const results = await Promise.all(blobs.map((b) => parseFile(b)));
 const slices = results.filter((s): s is Slice => s !== null);
 console.log(`Files: ${paths.length}, image slices: ${slices.length}, skipped: ${paths.length - slices.length}`);
