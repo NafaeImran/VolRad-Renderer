@@ -529,6 +529,35 @@
             </div>
           </div>
 
+          <div id="ct-cmap-card" class="card" hidden>
+            <div class="card__head">
+              <h2 class="card__title">CT Color Map Editor</h2>
+              <p class="card__sub">drag or dbl-click stops</p>
+            </div>
+
+            <div id="ct-cmap-bar" class="cmap-bar"></div>
+
+            <div class="cmap-actions">
+              <label class="cmap-color-pick">
+                <span id="ct-cmap-stop-label">Stop</span>
+                <input type="color" id="ct-cmap-stop-color" class="cmap-color-input" />
+              </label>
+              <button type="button" id="ct-cmap-add-stop" class="btn btn--tonal btn--sm">+ Stop</button>
+              <button type="button" id="ct-cmap-del-stop" class="btn btn--tonal btn--sm">Delete</button>
+              <button type="button" id="ct-cmap-reset" class="btn btn--tonal btn--sm">Reset</button>
+            </div>
+
+            <div class="field field--inline">
+              <label for="ct-cmap-invert">Invert colour map</label>
+              <input type="checkbox" id="ct-cmap-invert" class="switch" />
+            </div>
+
+            <div class="field field--inline">
+              <label for="ct-cmap-log">Logarithmic scale</label>
+              <input type="checkbox" id="ct-cmap-log" class="switch" />
+            </div>
+          </div>
+
           <div id="ct-opacity-card" class="card" hidden>
             <div class="card__head">
               <h2 class="card__title">CT Opacity</h2>

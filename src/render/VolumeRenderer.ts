@@ -761,6 +761,12 @@ export class VolumeRenderer {
         if (rerender) this.render();
     }
 
+    //apply custom RGB stops (from the full color map editor) to the CT transfer function
+    setCtColorPoints(points: ColorPoint[], rerender = false): void {
+        applyColor(points, this.ctColorTransferFunction);
+        if (rerender) this.render();
+    }
+
     setCtColorMap(name: string, rerender = false): void {
         this.currentCtCmap = name;
         const cmap = CT_COLOR_MAPS.find((p) => p.name === name);

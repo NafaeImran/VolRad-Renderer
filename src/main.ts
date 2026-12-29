@@ -35,6 +35,7 @@ const renderer = new VolumeRenderer(document.getElementById('view')!);
 const infoEl = document.getElementById('info') as HTMLParagraphElement;
 const opacityEditorEl = document.getElementById('opacity-editor')!;
 const ctWlCardEl = document.getElementById('ct-wl-card')!;
+const ctCmapCardEl = document.getElementById('ct-cmap-card')!;
 const ctOpacityCardEl = document.getElementById('ct-opacity-card')!;
 const ctOpacityEditorEl = document.getElementById('ct-opacity-editor')!;
 const scalarBarEl = document.getElementById('scalar-bar')!;
@@ -102,7 +103,38 @@ const ctColorMapSelect = document.getElementById('ct-colormap') as HTMLSelectEle
 for (const c of CT_COLOR_MAPS)
     ctColorMapSelect.add(new Option(c.name, c.name));
 ctColorMapSelect.value = CT_COLOR_MAPS[0].name;
-ctColorMapSelect.onchange = () => {renderer.setCtColorMap(ctColorMapSelect.value); ctOpacityEditor?.refresh(); updateScalarBar(); renderer.render();};
+
+const ctCmapBarEl = document.getElementById('ct-cmap-bar')!;
+const ctCmapStopColorInput = document.getElementById('ct-cmap-stop-color') as HTMLInputElement;
+const ctCmapStopLabelEl = document.getElementById('ct-cmap-stop-label')!;
+const ctCmapAddStopBtn = document.getElementById('ct-cmap-add-stop') as HTMLButtonElement;
+const ctCmapDelStopBtn = document.getElementById('ct-cmap-del-stop') as HTMLButtonElement;
+const ctCmapResetBtn = document.getElementById('ct-cmap-reset') as HTMLButtonElement;
+const ctCmapInvertCheckbox = document.getElementById('ct-cmap-invert') as HTMLInputElement;
+const ctCmapLogCheckbox = document.getElementById('ct-cmap-log') as HTMLInputElement;
+
+function applyCtColorMap(rerender = true): void {
+    const range = windowLevelRange(renderer.getCtWindow(), renderer.getCtLevel());
+    renderer.setCtColorPoints(ctColorMapEditor.buildPoints(range), false);
+    ctOpacityEditor?.refresh();
+    updateScalarBar();
+    if (rerender) renderer.render();
+}
+
+const ctColorMapEditor = createColorMapEditorControl(
+    ctCmapBarEl,
+    ctCmapStopColorInput,
+    ctCmapStopLabelEl,
+    ctCmapAddStopBtn,
+    ctCmapDelStopBtn,
+    ctCmapResetBtn,
+    ctCmapInvertCheckbox,
+    ctCmapLogCheckbox,
+    () => applyCtColorMap(true),
+    CT_COLOR_MAPS
+);
+
+ctColorMapSelect.onchange = () => ctColorMapEditor.loadPreset(ctColorMapSelect.value);
 
 
 // PET SUV Range Rescaling Logic
@@ -208,9 +240,11 @@ const ctWindowLevel = createCtWindowLevelControl(
     ctWindowValue,
     ctLevelValue,
     (w, l) => {
-        renderer.setCtWindowLevel(w, l);
-        ctOpacityEditor?.refresh();
-        updateScalarBar();
+        renderer.setCtWindowLevel(w, l, false);
+        const range = windowLevelRange(w, l);
+        const study = renderer.getStudy();
+        ctColorMapEditor.setRange(range, study?.ct?.units ?? 'HU');
+        applyCtColorMap(true);
     },
     renderer.getCtWindow(),
     renderer.getCtLevel()
@@ -684,11 +718,15 @@ function showStudy(study: VolumeStudy): void {
     const ctAvailable = hasCT(study);
     ctColorMapSelect.disabled = !ctAvailable;
     ctWlCardEl.hidden = !ctAvailable;
+    ctCmapCardEl.hidden = !ctAvailable;
     ctWindowLevel.setEnabled(ctAvailable);
     gradientOpacity.setCtAvailable(ctAvailable);
     if (ctAvailable) {
         renderer.setCtColorMap(ctColorMapSelect.value);
         renderer.setCtWindowLevel(ctWindowLevel.getWindow(), ctWindowLevel.getLevel(), false);
+        const ctRange = windowLevelRange(renderer.getCtWindow(), renderer.getCtLevel());
+        ctColorMapEditor.setRange(ctRange, study.ct.units);
+        renderer.setCtColorPoints(ctColorMapEditor.buildPoints(ctRange), false);
     }
     showPetCheckbox.checked = true;
     showCtCheckbox.checked = ctAvailable;
