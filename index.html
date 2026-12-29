@@ -6,28 +6,6 @@
     <title>VolRad Renderer</title>
   </head>
   <body>
-    <!-- Icons, used as <svg class="icon"><use href="#i-name" /></svg> -->
-    <svg class="visually-hidden" aria-hidden="true">
-      <symbol id="i-navigate" viewBox="0 0 16 16"><path d="M3 2.5l4 11 1.8-4.7L13.5 7z" /></symbol>
-      <symbol id="i-distance" viewBox="0 0 16 16"><path d="M4 12l8-8M2.5 10.5l3 3M10.5 2.5l3 3" /></symbol>
-      <symbol id="i-angle" viewBox="0 0 16 16"><path d="M11 2.5L2.5 13h11M7.5 7a6.5 6.5 0 0 1 2.6 6" /></symbol>
-      <symbol id="i-voi" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.2 2.1" /><circle cx="8" cy="8" r="1.2" class="icon__fill" /></symbol>
-      <symbol id="i-profile" viewBox="0 0 16 16"><path d="M2.5 2.5v11h11M4.5 10.5l2.5-5 2.5 3 3.5-5" /></symbol>
-      <symbol id="i-clip" viewBox="0 0 16 16"><path d="M2.5 13.5l11-11M4.5 7.5h3.2M8.5 3.5v3.2M8.5 12.5h3M12.5 8.5v2" /></symbol>
-      <symbol id="i-crop" viewBox="0 0 16 16"><path d="M4.5 1.5v10h10M1.5 4.5h10v10" /></symbol>
-      <symbol id="i-isosurface" viewBox="0 0 16 16"><path d="M8.5 2C5 2 3 4.5 3 7.5S4.5 14 8 14s5-2 4.5-4.5S13 2 8.5 2z" /></symbol>
-      <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M6 3.5l4.5 4.5L6 12.5" /></symbol>
-      <symbol id="i-more" viewBox="0 0 16 16"><g class="icon__fill"><circle cx="3" cy="8" r="1.2" /><circle cx="8" cy="8" r="1.2" /><circle cx="13" cy="8" r="1.2" /></g></symbol>
-      <symbol id="i-close" viewBox="0 0 16 16"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></symbol>
-      <symbol id="i-grip" viewBox="0 0 16 16"><g class="icon__fill"><circle cx="6" cy="4" r="1" /><circle cx="10" cy="4" r="1" /><circle cx="6" cy="8" r="1" /><circle cx="10" cy="8" r="1" /><circle cx="6" cy="12" r="1" /><circle cx="10" cy="12" r="1" /></g></symbol>
-      <symbol id="i-expand" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" /></symbol>
-      <symbol id="i-collapse" viewBox="0 0 16 16"><path d="M9 3v4h4M9 7l4.5-4.5M7 13V9H3M7 9l-4.5 4.5" /></symbol>
-      <symbol id="i-roll-left" viewBox="0 0 16 16"><path d="M3 3v3.5h3.5M3.2 6.3A5.5 5.5 0 1 1 2.5 9" /></symbol>
-      <symbol id="i-roll-right" viewBox="0 0 16 16"><path d="M13 3v3.5H9.5M12.8 6.3A5.5 5.5 0 1 0 13.5 9" /></symbol>
-      <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 3v10l8-5z" class="icon__fill" /></symbol>
-      <symbol id="i-pause" viewBox="0 0 16 16"><path d="M4.5 3h2.5v10H4.5zM9 3h2.5v10H9z" class="icon__fill" /></symbol>
-    </svg>
-
     <div class="app">
       <!-- Top bar -->
       <header class="topbar">
@@ -35,446 +13,520 @@
           <span class="wordmark__dot"></span>VolRad<sup>PET</sup>
         </a>
         <div class="topbar__end">
-          <button id="shortcuts-btn" class="btn btn--tonal btn--round" type="button" aria-label="Keyboard and mouse shortcuts" title="Keyboard and mouse shortcuts">?</button>
-          <button id="import-state" class="btn btn--tonal" type="button" title="Restore a saved view onto the open study (.json)">Import state</button>
-          <button id="export-state" class="btn btn--tonal" type="button" title="Save the camera, colours, tools and measurements as a file (.json)">Export state</button>
-          <input type="file" id="state-input" accept=".json,application/json" hidden />
           <button id="load-test" class="btn btn--tonal">Load test PET</button>
           <button id="load-dicom" class="btn btn--solid">Open DICOM folder</button>
           <input type="file" id="dicom-input" multiple hidden />
         </div>
       </header>
 
-      <div id="shortcuts" class="shortcuts" role="region" aria-label="Keyboard and mouse shortcuts">
-        <h2>Keyboard</h2>
-        <dl>
-          <div><dt><kbd>Esc</kbd></dt><dd>Cancel a half-placed measurement, then return to Navigate, then leave an expanded view</dd></div>
-          <div><dt><kbd>F</kbd></dt><dd>Reset and fit the camera</dd></div>
-          <div><dt><kbd>Alt</kbd> + <kbd>↑ / ↓</kbd></dt><dd>Move the focused card up or down</dd></div>
-        </dl>
-        <h2>3D view</h2>
-        <dl>
-          <div><dt><kbd>Right-drag</kbd></dt><dd>Orbit (also Alt + left-drag)</dd></div>
-          <div><dt><kbd>Middle-drag</kbd></dt><dd>Pan (also Shift + left-drag)</dd></div>
-          <div><dt><kbd>Scroll</kbd></dt><dd>Zoom (also Alt + right-drag)</dd></div>
-          <div><dt><kbd>Left-drag</kbd></dt><dd>The active tool; orbits in Navigate</dd></div>
-        </dl>
-        <h2>2D views</h2>
-        <dl>
-          <div><dt><kbd>Click</kbd></dt><dd>Move the other slices to that point (Navigate, crosshairs on)</dd></div>
-          <div><dt><kbd>Middle-drag</kbd></dt><dd>Pan (also left-drag in Navigate)</dd></div>
-          <div><dt><kbd>Scroll</kbd></dt><dd>Zoom (also right-drag)</dd></div>
-          <div><dt><kbd>Shift</kbd> + <kbd>Scroll</kbd></dt><dd>Previous or next slice</dd></div>
-          <div><dt><kbd>Double-click title</kbd></dt><dd>Expand a view, or go back to the grid</dd></div>
-        </dl>
-      </div>
-
       <main class="watch">
-        <!-- Left: what the data looks like. ui/cardPanel.ts adds the card headers. -->
-        <aside id="left-panel" class="panel" aria-label="Display settings">
-          <section class="card" data-card="study" data-title="Study">
-            <div class="card__body">
-            <p id="info" class="info">No study loaded</p>
-            <div id="series-fields" hidden>
+        <!-- Left: volume info + controls -->
+        <aside class="panel">
+          <div class="info">
+            <span class="info__avatar"></span>
+            <div class="info__body">
+              <h1 class="info__title">Volume</h1>
+              <p id="info" class="info__meta">No study loaded</p>
+            </div>
+          </div>
+
+          <div id="series-card" class="card" hidden>
+            <div class="card__head">
+              <h2 class="card__title">Study Series</h2>
+              <p class="card__sub">DICOM picker</p>
+            </div>
+
             <div class="field">
               <label for="pet-series">PET series</label>
               <select id="pet-series" class="select"></select>
             </div>
+
             <div class="field">
               <label for="ct-series">CT series</label>
               <select id="ct-series" class="select"></select>
             </div>
-              <p id="series-status" class="note"></p>
-            </div>
-            </div>
-          </section>
 
-          <section class="card" data-card="view" data-title="View">
-            <div class="card__body">
+            <p id="series-status" class="series-status"></p>
+          </div>
+
+          <div class="card">
+            <div class="card__head"><h2 class="card__title">Rendering</h2></div>
+
             <div class="field">
-              <label for="mode">Render mode</label>
-              <select id="mode" class="select"></select>
+              <label for="colormap">PET colour map</label>
+              <select id="colormap" class="select"></select>
             </div>
+
+            <div class="field">
+              <label for="ct-colormap">CT colour map</label>
+              <select id="ct-colormap" class="select" disabled></select>
+            </div>
+
+            <div class="field">
+              <label for="mode">Mode</label>
+              <select id="mode" class="select">
+              </select>
+            </div>
+
             <div class="field" id="air-threshold-field" hidden>
-              <label for="air-threshold" title="Samples with PET below this are treated as air and skipped by MinIP, Average and Additive.">Ignore PET below</label>
-              <span class="numbox"><input type="number" id="air-threshold" class="input" step="0.01" /><span class="numbox__unit" data-pet-unit>SUVbw</span></span>
+              <div class="field__head">
+                <label for="air-threshold" title="Samples with PET below this are treated as air and skipped by MinIP, Average and Additive.">Ignore PET below</label>
+              </div>
+              <input type="number" id="air-threshold" class="input" step="0.01" />
             </div>
-            <div class="field field--inline" id="shade-field">
-              <label for="shade">Shading</label>
-              <input type="checkbox" id="shade" class="switch" />
-            </div>
+
             <div class="field field--inline">
               <label for="ortho" title="Parallel projection: no perspective shrinking, so sizes compare fairly. Turned on automatically for MIP.">Orthographic</label>
               <input type="checkbox" id="ortho" class="switch" />
             </div>
-            <div class="field" role="group" aria-labelledby="cine-title">
-              <div class="field__head">
-                <span id="cine-title">Cine rotation</span>
-                <button id="cine-preset" class="btn btn--tonal btn--sm" type="button" title="Inverted greyscale PET, MIP, orthographic, front view, CT hidden, rotating">PET MIP cine</button>
-              </div>
-              <p id="cine-hint" class="note"></p>
+
+            <div class="field field--inline">
+              <label for="show-pet">Show PET</label>
+              <input type="checkbox" id="show-pet" class="switch" checked />
             </div>
+
+            <div class="field field--inline">
+              <label for="show-ct">Show CT</label>
+              <input type="checkbox" id="show-ct" class="switch" checked />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="fusion-blend">PET / CT blend</label>
+                <span id="fusion-blend-value" class="field__value">50% CT · 50% PET</span>
+              </div>
+              <input type="range" id="fusion-blend" class="range" min="0" max="100" value="50" disabled />
+            </div>
+
+            <div class="field field--inline">
+              <label for="shade">Shading</label>
+              <input type="checkbox" id="shade" class="switch" />
+            </div>
+
+            <div class="field field--inline">
+              <label for="show-legend">Color legend</label>
+              <input type="checkbox" id="show-legend" class="switch" checked />
+            </div>
+
+            <div class="field field--inline">
+              <label for="show-orientation">Orientation cube</label>
+              <input type="checkbox" id="show-orientation" class="switch" checked />
+            </div>
+
+            <div class="field field--inline">
+              <label for="show-probe">Hover probe</label>
+              <input type="checkbox" id="show-probe" class="switch" checked />
+            </div>
+
+            <div class="field field--inline">
+              <label for="show-crosshairs">Crosshairs</label>
+              <input type="checkbox" id="show-crosshairs" class="switch" />
+            </div>
+
+            <div class="field">
+              <button id="reset-camera" class="btn btn--tonal">Reset camera</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Cine Turntable</h2>
+              <p class="card__sub">360° rotation</p>
+            </div>
+
+            <p id="cine-hint" class="ruler-hint"></p>
+
+            <div class="field btn-row">
+              <button id="cine-play" class="btn btn--tonal" type="button" aria-pressed="false">▶ Play</button>
+              <button id="cine-preset" class="btn btn--tonal" type="button" title="Inverted greyscale PET, MIP, orthographic, front view, CT hidden, then play. Click again to restore your settings.">PET MIP cine</button>
+            </div>
+
             <div class="field">
               <div class="field__head">
                 <label for="cine-speed">Rotation speed</label>
                 <span id="cine-speed-value" class="field__value"></span>
               </div>
-              <input type="range" id="cine-speed" class="range" min="5" max="180" step="5" value="30" data-unit="°/s" />
+              <input type="range" id="cine-speed" class="range" />
             </div>
+
             <div class="field">
               <label for="cine-direction">Direction</label>
               <select id="cine-direction" class="select"></select>
             </div>
-            </div>
-          </section>
+          </div>
 
-          <section class="card" data-card="lighting" data-title="Lighting &amp; quality">
-            <div class="card__body">
-            <p id="lighting-note" class="note" hidden></p>
-            <div id="lighting-group">
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Lighting &amp; Quality</h2>
+              <p class="card__sub">ray casting</p>
+            </div>
+
+            <p id="lighting-note" class="ruler-hint" hidden></p>
+
             <div class="field">
-              <label for="light-ambient">Ambient</label>
-              <input type="range" id="light-ambient" class="range" min="0" max="1" step="0.01" value="0.25" data-unit="" />
+              <div class="field__head">
+                <label for="light-ambient">Ambient</label>
+                <span id="light-ambient-value" class="field__value"></span>
+              </div>
+              <input type="range" id="light-ambient" class="range" min="0" max="1" step="0.01" />
             </div>
+
             <div class="field">
-              <label for="light-diffuse">Diffuse</label>
-              <input type="range" id="light-diffuse" class="range" min="0" max="1" step="0.01" value="0.75" data-unit="" />
+              <div class="field__head">
+                <label for="light-diffuse">Diffuse</label>
+                <span id="light-diffuse-value" class="field__value"></span>
+              </div>
+              <input type="range" id="light-diffuse" class="range" min="0" max="1" step="0.01" />
             </div>
+
             <div class="field">
-              <label for="light-specular">Specular</label>
-              <input type="range" id="light-specular" class="range" min="0" max="1" step="0.01" value="0.2" data-unit="" />
+              <div class="field__head">
+                <label for="light-specular">Specular</label>
+                <span id="light-specular-value" class="field__value"></span>
+              </div>
+              <input type="range" id="light-specular" class="range" min="0" max="1" step="0.01" />
             </div>
+
             <div class="field">
-              <label for="light-specular-power">Specular power</label>
-              <input type="range" id="light-specular-power" class="range" min="1" max="100" step="1" value="10" data-unit="" />
+              <div class="field__head">
+                <label for="light-specular-power">Specular power</label>
+                <span id="light-specular-power-value" class="field__value"></span>
+              </div>
+              <input type="range" id="light-specular-power" class="range" min="1" max="100" step="1" />
             </div>
-            </div>
+
             <div class="field">
               <div class="field__head">
                 <label for="sample-distance" title="Ray step as a multiple of the smallest voxel spacing. Smaller is sharper but slower.">Sample distance</label>
                 <span id="sample-distance-value" class="field__value"></span>
               </div>
-              <input type="range" id="sample-distance" class="range" min="0.25" max="2" step="0.05" value="0.5" data-unit="× voxel" />
+              <input type="range" id="sample-distance" class="range" step="0.05" />
             </div>
+
             <div class="field field--inline">
               <label for="ray-jitter" title="Randomly offsets each ray's start to hide wood-grain banding.">Ray jittering</label>
               <input type="checkbox" id="ray-jitter" class="switch" />
             </div>
+
             <div class="field field--inline">
               <label for="auto-adjust" title="Renders at lower resolution while the camera moves, to keep large volumes smooth.">Adaptive interaction</label>
               <input type="checkbox" id="auto-adjust" class="switch" />
             </div>
-            <div class="field">
-              <button id="lighting-reset" class="btn btn--tonal btn--sm" type="button">Reset to defaults</button>
-            </div>
-            </div>
-          </section>
 
-          <section class="card" data-card="channels" data-title="Channels">
-            <div class="card__body">
-            <div class="field field--inline">
-              <label for="show-pet">Show PET</label>
-              <input type="checkbox" id="show-pet" class="switch" checked />
+            <div class="field">
+              <button id="lighting-reset" class="btn btn--tonal" type="button">Reset to defaults</button>
             </div>
-            <div class="field field--inline">
-              <label for="show-ct">Show CT</label>
-              <input type="checkbox" id="show-ct" class="switch" checked />
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Thick Slab</h2>
+              <p class="card__sub">2D slice views</p>
             </div>
+
             <div class="field">
               <div class="field__head">
-                <label for="fusion-blend">Blend</label>
-                <span id="fusion-blend-value" class="field__value"></span>
+                <label for="slab-thickness" title="Total thickness, centred on the current slice. 0 mm shows a normal thin slice.">Slab thickness</label>
+                <span id="slab-thickness-value" class="field__value"></span>
               </div>
-              <input type="range" id="fusion-blend" class="range" min="0" max="100" step="1" value="50" data-unit="% PET" />
+              <input type="range" id="slab-thickness" class="range" />
             </div>
-            <p id="channels-note" class="note">Show CT and Blend turn on once a CT is loaded.</p>
-            </div>
-          </section>
 
-          <section class="card" data-card="pet-tf" data-title="PET transfer function">
-            <div class="card__body">
             <div class="field">
-              <span id="suv-range-label">Range</span>
-              <div id="suv-preset" class="chips" role="group" aria-labelledby="suv-range-label"></div>
-              <div class="field-pair">
-                <label>Min
-                  <span class="numbox"><input type="number" id="suv-min" class="input" step="0.1" /><span class="numbox__unit" data-pet-unit>SUVbw</span></span>
-                </label>
-                <label>Max
-                  <span class="numbox"><input type="number" id="suv-max" class="input" step="0.1" /><span class="numbox__unit" data-pet-unit>SUVbw</span></span>
-                </label>
+              <label for="slab-mode">Slab mode</label>
+              <select id="slab-mode" class="select"></select>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">3D Crop Box</h2>
+              <p class="card__sub">drag handles</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="crop-enabled">Enable crop</label>
+              <input type="checkbox" id="crop-enabled" class="switch" />
+            </div>
+
+            <div class="field field--inline">
+              <label for="crop-handles">Show handles</label>
+              <input type="checkbox" id="crop-handles" class="switch" checked disabled />
+            </div>
+
+            <div class="field">
+              <button id="crop-reset" class="btn btn--tonal" disabled>Reset crop</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Clipping Plane</h2>
+              <p class="card__sub">oblique slice</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="clip-enabled">Enable clip</label>
+              <input type="checkbox" id="clip-enabled" class="switch" />
+            </div>
+
+            <div class="field field--inline">
+              <label for="clip-handles">Show handles</label>
+              <input type="checkbox" id="clip-handles" class="switch" checked disabled />
+            </div>
+
+            <div class="field field--inline">
+              <label for="clip-flip">Inside out</label>
+              <input type="checkbox" id="clip-flip" class="switch" disabled />
+            </div>
+
+            <div class="field">
+              <label>Snap normal</label>
+              <div class="btn-row">
+                <button id="clip-snap-x" class="btn btn--tonal" disabled>X</button>
+                <button id="clip-snap-y" class="btn btn--tonal" disabled>Y</button>
+                <button id="clip-snap-z" class="btn btn--tonal" disabled>Z</button>
               </div>
             </div>
+
             <div class="field">
-              <label for="colormap">Colour map</label>
-              <select id="colormap" class="select"></select>
+              <button id="clip-reset" class="btn btn--tonal" disabled>Reset plane</button>
             </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Distance Ruler</h2>
+              <p class="card__sub">2D &amp; 3D mm</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="ruler-active">Ruler mode</label>
+              <input type="checkbox" id="ruler-active" class="switch" />
+            </div>
+
+            <p id="ruler-hint" class="ruler-hint"></p>
+            <div id="ruler-list" class="ruler-list"></div>
+
+            <div class="field">
+              <button id="ruler-clear" class="btn btn--tonal" disabled>Clear rulers</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Angle</h2>
+              <p class="card__sub">3-point, 2D &amp; 3D</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="angle-active">Angle mode</label>
+              <input type="checkbox" id="angle-active" class="switch" />
+            </div>
+
+            <p id="angle-hint" class="ruler-hint"></p>
+            <div id="angle-list" class="ruler-list"></div>
+
+            <div class="field">
+              <button id="angle-clear" class="btn btn--tonal" type="button" disabled>Clear angles</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">3D VOI Stats</h2>
+              <p class="card__sub">SUV &amp; HU</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="voi-active">VOI mode</label>
+              <input type="checkbox" id="voi-active" class="switch" />
+            </div>
+
+            <div class="field">
+              <label for="voi-shape">Shape</label>
+              <select id="voi-shape" class="select"></select>
+            </div>
+
             <div class="field">
               <div class="field__head">
-                <span>Colour bar</span>
-                <span class="btn-group">
-                  <button type="button" id="cmap-add-stop" class="btn btn--tonal btn--sm">+ Stop</button>
-                  <button type="button" id="cmap-reset" class="btn btn--tonal btn--sm">Reset</button>
-                </span>
+                <label for="voi-radius">Radius</label>
+                <span id="voi-radius-value" class="field__value">20 mm</span>
               </div>
-              <div id="cmap-bar" class="cmap-bar"></div>
-              <div id="cmap-stop-actions" class="cmap-actions" hidden>
-                <label class="cmap-color-pick">
-                  <input type="color" id="cmap-stop-color" class="cmap-color-input" />
-                  <span id="cmap-stop-label">Stop</span>
-                </label>
-                <button type="button" id="cmap-del-stop" class="btn btn--tonal btn--sm">Delete stop</button>
-              </div>
-              <p class="note">Select a stop to change its colour or delete it. Double-click the bar to add one.</p>
+              <input type="range" id="voi-radius" class="range" min="5" max="80" step="1" value="20" />
             </div>
+
+            <p id="voi-hint" class="ruler-hint"></p>
+            <div id="voi-list" class="ruler-list"></div>
+            <div id="voi-stats" class="voi-stats"></div>
+
+            <div class="field">
+              <button id="voi-clear" class="btn btn--tonal" disabled>Clear VOIs</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Isosurfaces</h2>
+              <p class="card__sub">Marching cubes</p>
+            </div>
+
+            <div class="field">
+              <label for="iso-channel">Channel</label>
+              <select id="iso-channel" class="select"></select>
+            </div>
+
+            <div class="field">
+              <label for="iso-value" id="iso-value-label">Iso-value</label>
+              <input type="number" id="iso-value" class="input" step="0.1" />
+            </div>
+
+            <div class="field btn-row">
+              <button id="iso-add" class="btn btn--tonal" type="button">Add surface</button>
+              <button id="iso-clear" class="btn btn--tonal" type="button" disabled>Clear all</button>
+            </div>
+
+            <p id="iso-status" class="ruler-hint" aria-live="polite"></p>
+            <div id="iso-list" class="ruler-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Plot Over Line</h2>
+              <p class="card__sub">PET / CT profile</p>
+            </div>
+
             <div class="field field--inline">
-              <label for="cmap-invert">Invert</label>
+              <label for="profile-active">Profile mode</label>
+              <input type="checkbox" id="profile-active" class="switch" />
+            </div>
+
+            <p id="profile-hint" class="ruler-hint"></p>
+            <div id="profile-chart" class="profile-chart"></div>
+            <p id="profile-readout" class="profile-readout"></p>
+            <p id="profile-summary" class="profile-readout"></p>
+
+            <div class="field">
+              <button id="profile-clear" class="btn btn--tonal" type="button" disabled>Clear line</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">PET SUV Range</h2>
+              <p class="card__sub">display clamp</p>
+            </div>
+
+            <div class="field">
+              <label for="suv-preset">Preset</label>
+              <select id="suv-preset" class="select"></select>
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="suv-min">Min SUV</label>
+              </div>
+              <input type="number" id="suv-min" class="input" step="0.1" />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="suv-max">Max SUV</label>
+              </div>
+              <input type="number" id="suv-max" class="input" step="0.1" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">SUV Threshold</h2>
+              <p class="card__sub">hotspot filter</p>
+            </div>
+
+            <div class="field field--inline">
+              <label for="threshold-enabled">Enable threshold</label>
+              <input type="checkbox" id="threshold-enabled" class="switch" />
+            </div>
+
+            <div class="field">
+              <label for="threshold-mode">Mode</label>
+              <select id="threshold-mode" class="select" disabled></select>
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="threshold-value">Cutoff</label>
+                <span id="threshold-readout" class="field__value">≥ 2.50 SUVbw</span>
+              </div>
+              <input type="range" id="threshold-value" class="range" min="0" max="20" step="0.1" value="2.5" disabled />
+            </div>
+
+            <p id="threshold-stats" class="threshold-stats"></p>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">PET Color Map Editor</h2>
+              <p class="card__sub">drag or dbl-click stops</p>
+            </div>
+
+            <div id="cmap-bar" class="cmap-bar"></div>
+
+            <div class="cmap-actions">
+              <label class="cmap-color-pick">
+                <span id="cmap-stop-label">Stop</span>
+                <input type="color" id="cmap-stop-color" class="cmap-color-input" />
+              </label>
+              <button type="button" id="cmap-add-stop" class="btn btn--tonal btn--sm">+ Stop</button>
+              <button type="button" id="cmap-del-stop" class="btn btn--tonal btn--sm">Delete</button>
+              <button type="button" id="cmap-reset" class="btn btn--tonal btn--sm">Reset</button>
+            </div>
+
+            <div class="field field--inline">
+              <label for="cmap-invert">Invert colour map</label>
               <input type="checkbox" id="cmap-invert" class="switch" />
             </div>
+
             <div class="field field--inline">
               <label for="cmap-log">Logarithmic scale</label>
               <input type="checkbox" id="cmap-log" class="switch" />
             </div>
-            <div class="field">
-              <span>Opacity curve</span>
-              <p id="opacity-lock-note" class="note note--strong" hidden>Set by SUV threshold</p>
-              <div id="opacity-editor" class="tf"></div>
-            </div>
-            </div>
-          </section>
-
-          <section class="card" data-card="ct-tf" data-title="CT transfer function">
-            <div class="card__body">
-            <p id="ct-tf-empty" class="note">Open a DICOM folder with a CT series to set its colours and window.</p>
-            <div id="ct-tf-fields" hidden>
-            <div class="field">
-              <label for="ct-colormap">Colour map</label>
-              <select id="ct-colormap" class="select"></select>
-            </div>
-            <div class="field">
-              <label for="ct-wl-preset">Window / level preset</label>
-              <select id="ct-wl-preset" class="select"></select>
-            </div>
-            <div class="field">
-              <label for="ct-window">Window</label>
-              <input type="range" id="ct-window" class="range" min="1" max="4000" step="10" value="2000" data-unit="HU" />
-            </div>
-            <div class="field">
-              <label for="ct-level">Level</label>
-              <input type="range" id="ct-level" class="range" min="-1000" max="1000" step="10" value="0" data-unit="HU" />
-            </div>
-              <div class="field">
-                <span>Opacity curve</span>
-                <div id="ct-opacity-editor" class="tf"></div>
-              </div>
-            </div>
-            </div>
-          </section>
-
-          <section class="card" data-card="threshold" data-title="SUV threshold">
-            <div class="card__body">
-            <input type="checkbox" id="threshold-enabled" class="switch" aria-label="SUV threshold" data-card-switch />
-            <p id="threshold-off" class="note">Turn on the switch to show only PET above a cutoff.</p>
-            <div id="threshold-fields" hidden>
-              <div class="field field--inline">
-                <span id="threshold-mode-label">Mode</span>
-                <div id="threshold-mode" class="segmented segmented--card" role="group" aria-labelledby="threshold-mode-label"></div>
-              </div>
-            <div class="field">
-              <div class="field__head">
-                <label for="threshold-value">Cutoff</label>
-                <span id="threshold-readout" class="field__value"></span>
-              </div>
-              <input type="range" id="threshold-value" class="range" min="0" max="20" step="0.1" value="2.5" data-unit="SUVbw" />
-            </div>
-              <div id="threshold-stats" class="field stats"></div>
-            </div>
-            </div>
-          </section>
-
-          <section class="card" data-card="gradient" data-title="Gradient opacity">
-            <div class="card__body">
-            <input type="checkbox" id="grad-op-enabled" class="switch" aria-label="Gradient opacity" data-card-switch />
-            <p id="grad-op-off" class="note">Turn on the switch to fade flat regions and keep edges.</p>
-            <div id="grad-op-fields" hidden>
-            <div class="field">
-              <label for="grad-op-target">Channel</label>
-              <select id="grad-op-target" class="select"></select>
-            </div>
-            <div class="field">
-              <label for="grad-op-min">Min gradient</label>
-              <input type="range" id="grad-op-min" class="range" min="0" max="50" step="0.5" value="2" data-unit="%" />
-            </div>
-            <div class="field">
-              <label for="grad-op-max">Max gradient</label>
-              <input type="range" id="grad-op-max" class="range" min="1" max="100" step="0.5" value="15" data-unit="%" />
-            </div>
-            <div class="field">
-              <label for="grad-op-min-alpha">Interior opacity</label>
-              <input type="range" id="grad-op-min-alpha" class="range" min="0" max="100" step="5" value="0" data-unit="%" />
-            </div>
-            </div>
-            </div>
-          </section>
-
-          <section class="card" data-card="slab" data-title="Slab" hidden>
-            <div class="card__body">
-            <div class="field">
-              <label for="slab-thickness" title="Total thickness, centred on the current slice. 0 mm shows a normal thin slice.">Thickness</label>
-              <input type="range" id="slab-thickness" class="range" min="0" max="50" step="1" value="0" data-unit="mm" />
-            </div>
-            <div id="slab-mode-field" class="field field--inline" hidden>
-              <span id="slab-mode-label">Mode</span>
-              <div id="slab-mode" class="segmented segmented--card" role="group" aria-labelledby="slab-mode-label"></div>
-            </div>
-            </div>
-          </section>
-
-          <button type="button" class="btn btn--tonal btn--sm panel__reset" data-reset-layout>Reset layout</button>
-        </aside>
-
-        <!-- Right: toolbar, views, and the pane for tools in use -->
-        <section class="stage">
-          <div class="toolbar" role="group" aria-label="View tools">
-            <div id="layout" class="segmented" role="group" aria-label="Layout">
-              <button type="button" data-value="3d" title="3D view only">3D</button>
-              <button type="button" data-value="quad" title="Axial, coronal, sagittal and 3D" aria-label="2×2 slices and 3D">2×2</button>
-            </div>
-            <span class="toolbar__sep"></span>
-            <div id="measure-tool" class="segmented" role="group" aria-label="Measure">
-              <button type="button" data-value="navigate" aria-label="Navigate" title="Navigate"><svg class="icon" aria-hidden="true"><use href="#i-navigate" /></svg><span class="tool-label">Navigate</span></button>
-              <button type="button" data-value="distance" aria-label="Distance" title="Distance"><svg class="icon" aria-hidden="true"><use href="#i-distance" /></svg><span class="tool-label">Distance</span></button>
-              <button type="button" data-value="angle" aria-label="Angle" title="Angle"><svg class="icon" aria-hidden="true"><use href="#i-angle" /></svg><span class="tool-label">Angle</span></button>
-              <button type="button" data-value="voi" aria-label="VOI" title="VOI"><svg class="icon" aria-hidden="true"><use href="#i-voi" /></svg><span class="tool-label">VOI</span></button>
-              <button type="button" data-value="profile" aria-label="Profile" title="Profile"><svg class="icon" aria-hidden="true"><use href="#i-profile" /></svg><span class="tool-label">Profile</span></button>
-            </div>
-            <span class="toolbar__sep"></span>
-            <button type="button" id="tool-clip" class="tool-btn" aria-pressed="false" aria-label="Clip" title="Clip"><svg class="icon" aria-hidden="true"><use href="#i-clip" /></svg><span class="tool-label">Clip</span></button>
-            <button type="button" id="tool-crop" class="tool-btn" aria-pressed="false" aria-label="Crop" title="Crop"><svg class="icon" aria-hidden="true"><use href="#i-crop" /></svg><span class="tool-label">Crop</span></button>
-            <button type="button" id="tool-isosurface" class="tool-btn" aria-pressed="false" aria-label="Isosurface" title="Isosurface"><svg class="icon" aria-hidden="true"><use href="#i-isosurface" /></svg><span class="tool-label">Isosurface</span></button>
-            <span class="toolbar__sep"></span>
-            <button type="button" id="overlays-btn" class="tool-btn tool-btn--menu">Overlays<svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></button>
-            <div id="overlays-menu" class="menu" role="group" aria-label="Show on views">
-              <p class="menu__title">Show on views</p>
-              <label class="menu__check"><input type="checkbox" id="show-legend" checked /> Legend</label>
-              <label class="menu__check"><input type="checkbox" id="show-orientation" checked /> Orientation cube</label>
-              <label class="menu__check"><input type="checkbox" id="show-probe" checked /> Hover probe</label>
-              <label id="crosshairs-item" class="menu__check" title="Lines showing where the other slices are. Click a slice to move them." hidden><input type="checkbox" id="show-crosshairs" /> Crosshairs</label>
-            </div>
-            <span id="probe-readout" class="probe-readout"></span>
           </div>
 
-          <div class="stage__body">
-            <div id="stage-grid" class="stage__grid" data-layout="single">
-              <div class="viewport pane" data-pane="axial" hidden>
-                <div id="view-axial" class="pane__view"></div>
-                <div class="pane__head">
-                  <span class="pane__label">Axial</span>
-                  <button class="pane__expand" data-expand type="button"></button>
-                </div>
-                <div class="pane__foot">
-                  <input type="range" id="slice-axial" class="range pane__slider" aria-label="Axial slice" />
-                  <span id="slice-axial-value" class="pane__readout"></span>
-                </div>
-              </div>
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">PET Opacity</h2>
+              <p class="card__sub">drag to edit</p>
+            </div>
+            <div id="opacity-editor" class="tf"></div>
+          </div>
 
-              <div class="viewport pane" data-pane="coronal" hidden>
-                <div id="view-coronal" class="pane__view"></div>
-                <div class="pane__head">
-                  <span class="pane__label">Coronal</span>
-                  <button class="pane__expand" data-expand type="button"></button>
-                </div>
-                <div class="pane__foot">
-                  <input type="range" id="slice-coronal" class="range pane__slider" aria-label="Coronal slice" />
-                  <span id="slice-coronal-value" class="pane__readout"></span>
-                </div>
-              </div>
-
-              <div class="viewport pane" data-pane="sagittal" hidden>
-                <div id="view-sagittal" class="pane__view"></div>
-                <div class="pane__head">
-                  <span class="pane__label">Sagittal</span>
-                  <button class="pane__expand" data-expand type="button"></button>
-                </div>
-                <div class="pane__foot">
-                  <input type="range" id="slice-sagittal" class="range pane__slider" aria-label="Sagittal slice" />
-                  <span id="slice-sagittal-value" class="pane__readout"></span>
-                </div>
-              </div>
-
-              <div class="viewport pane" data-pane="3d">
-                <div id="view"></div>
-                <div class="pane__head">
-                  <span id="label-3d" class="pane__label">3D</span>
-                  <button class="pane__expand" data-expand type="button" hidden></button>
-                </div>
-                <div id="scalar-bar" class="scalar-bar" hidden></div>
-                <div id="orientation-snap" class="orientation-snap" role="group" aria-label="Camera">
-                  <button type="button" class="orientation-snap__btn" data-view="A" title="Anterior (-Y)" aria-label="Anterior (-Y) view">A</button>
-                  <button type="button" class="orientation-snap__btn" data-view="P" title="Posterior (+Y)" aria-label="Posterior (+Y) view">P</button>
-                  <button type="button" class="orientation-snap__btn" data-view="L" title="Left (+X)" aria-label="Left (+X) view">L</button>
-                  <button type="button" class="orientation-snap__btn" data-view="R" title="Right (-X)" aria-label="Right (-X) view">R</button>
-                  <button type="button" class="orientation-snap__btn" data-view="S" title="Superior (+Z)" aria-label="Superior (+Z) view">S</button>
-                  <button type="button" class="orientation-snap__btn" data-view="I" title="Inferior (-Z)" aria-label="Inferior (-Z) view">I</button>
-                  <span class="orientation-snap__sep" aria-hidden="true"></span>
-                  <button type="button" class="orientation-snap__btn" data-roll="-90" title="Rotate 90° left" aria-label="Rotate 90° left"><svg class="icon" aria-hidden="true"><use href="#i-roll-left" /></svg></button>
-                  <button type="button" class="orientation-snap__btn" data-roll="90" title="Rotate 90° right" aria-label="Rotate 90° right"><svg class="icon" aria-hidden="true"><use href="#i-roll-right" /></svg></button>
-                  <button type="button" class="orientation-snap__btn orientation-snap__btn--wide" data-reset title="Reset and fit the camera (F)">Reset</button>
-                  <span class="orientation-snap__sep" aria-hidden="true"></span>
-                  <button type="button" id="cine-play" class="orientation-snap__btn"></button>
-                </div>
-              </div>
+          <div id="ct-wl-card" class="card" hidden>
+            <div class="card__head">
+              <h2 class="card__title">CT Window / Level</h2>
+              <p class="card__sub">HU presets</p>
             </div>
 
-            <aside id="tool-pane" class="panel panel--tools" aria-label="Tools in use" hidden>
-          <section class="card" data-card="measure" data-title="Measure" data-closable hidden>
-            <div class="card__body">
-            <p id="measure-hint" class="hint" aria-live="polite"></p>
-            <div id="voi-fields" hidden>
-              <div class="field field--inline">
-                <span id="voi-shape-label">Shape</span>
-                <div id="voi-shape" class="segmented segmented--card" role="group" aria-labelledby="voi-shape-label"></div>
-              </div>
             <div class="field">
-              <label for="voi-radius">Radius</label>
-              <input type="range" id="voi-radius" class="range" min="5" max="80" step="1" value="20" data-unit="mm" />
+              <label for="ct-wl-preset">Preset</label>
+              <select id="ct-wl-preset" class="select" disabled></select>
             </div>
-            </div>
-            <div id="profile-fields" class="field" hidden>
-              <span>PET and CT along the line</span>
-              <div id="profile-chart" class="profile-chart"></div>
-              <p id="profile-readout" class="profile-readout"></p>
-              <p id="profile-summary" class="profile-readout"></p>
-            </div>
-            <div class="field">
-              <span id="measure-list-label">Measurements</span>
-              <div id="measure-list" class="measure-list" role="list" aria-labelledby="measure-list-label"></div>
-              <div id="voi-stats" class="stats"></div>
-              <button id="measure-clear" class="btn btn--tonal btn--sm" type="button">Clear all</button>
-            </div>
-            </div>
-          </section>
 
-          <section class="card" data-card="clip" data-title="Clip" data-closable hidden>
-            <div class="card__body">
-            <div class="field field--inline">
-              <label for="clip-flip">Flip side</label>
-              <input type="checkbox" id="clip-flip" class="switch" />
-            </div>
-            <div class="field" role="group" aria-labelledby="clip-snap-label">
-              <span id="clip-snap-label">Snap normal</span>
-              <div class="btn-row">
-                <button id="clip-snap-x" class="btn btn--tonal" type="button">X</button>
-                <button id="clip-snap-y" class="btn btn--tonal" type="button">Y</button>
-                <button id="clip-snap-z" class="btn btn--tonal" type="button">Z</button>
-              </div>
-            </div>
-            <div class="field field--inline">
-              <label for="clip-handles">Show handle</label>
-              <input type="checkbox" id="clip-handles" class="switch" checked />
-            </div>
             <div class="field">
-              <button id="clip-reset" class="btn btn--tonal btn--sm" type="button">Reset plane</button>
+              <div class="field__head">
+                <label for="ct-window">Window (W)</label>
+                <span id="ct-window-value" class="field__value">2000 HU</span>
+              </div>
+              <input type="range" id="ct-window" class="range" min="1" max="4000" step="10" value="2000" disabled />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="ct-level">Level (L)</label>
+                <span id="ct-level-value" class="field__value">0 HU</span>
+              </div>
+              <input type="range" id="ct-level" class="range" min="-1000" max="1000" step="10" value="0" disabled />
+            </div>
           </div>
 
           <div id="ct-cmap-card" class="card" hidden>
@@ -511,50 +563,119 @@
               <h2 class="card__title">CT Opacity</h2>
               <p class="card__sub">drag to edit</p>
             </div>
-            </div>
-          </section>
+            <div id="ct-opacity-editor" class="tf"></div>
+          </div>
 
-          <section class="card" data-card="crop" data-title="Crop" data-closable hidden>
-            <div class="card__body">
+          <div class="card">
+            <div class="card__head">
+              <h2 class="card__title">Gradient Opacity</h2>
+              <p class="card__sub">edge emphasis</p>
+            </div>
+
             <div class="field field--inline">
-              <label for="crop-handles">Show handles</label>
-              <input type="checkbox" id="crop-handles" class="switch" checked />
+              <label for="grad-op-enabled">Enable modulation</label>
+              <input type="checkbox" id="grad-op-enabled" class="switch" />
             </div>
-            <div class="field">
-              <button id="crop-reset" class="btn btn--tonal btn--sm" type="button">Reset crop</button>
-            </div>
-            </div>
-          </section>
 
-          <section class="card" data-card="isosurface" data-title="Isosurface" data-closable hidden>
-            <div class="card__body">
             <div class="field">
-              <label for="iso-channel">Channel</label>
-              <select id="iso-channel" class="select"></select>
+              <label for="grad-op-target">Channel</label>
+              <select id="grad-op-target" class="select" disabled></select>
             </div>
-            <div class="field">
-              <label for="iso-value" id="iso-value-label">Iso-value</label>
-              <input type="number" id="iso-value" class="input" step="0.1" />
-              <button id="iso-add" class="btn btn--tonal btn--sm" type="button">Add surface</button>
-              <p id="iso-status" class="note" aria-live="polite"></p>
-            </div>
-            <div class="field">
-              <span>Surfaces</span>
-              <div id="iso-list" class="ruler-list"></div>
-              <button id="iso-clear" class="btn btn--tonal btn--sm" type="button">Clear all</button>
-            </div>
-            </div>
-          </section>
 
-              <button type="button" class="btn btn--tonal btn--sm panel__reset" data-reset-layout>Reset layout</button>
-            </aside>
+            <div class="field">
+              <div class="field__head">
+                <label for="grad-op-min">Min gradient</label>
+                <span id="grad-op-min-value" class="field__value">2.0%</span>
+              </div>
+              <input type="range" id="grad-op-min" class="range" min="0" max="50" step="0.5" value="2" disabled />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="grad-op-max">Max gradient</label>
+                <span id="grad-op-max-value" class="field__value">15.0%</span>
+              </div>
+              <input type="range" id="grad-op-max" class="range" min="1" max="100" step="0.5" value="15" disabled />
+            </div>
+
+            <div class="field">
+              <div class="field__head">
+                <label for="grad-op-min-alpha">Interior opacity</label>
+                <span id="grad-op-min-alpha-value" class="field__value">0%</span>
+              </div>
+              <input type="range" id="grad-op-min-alpha" class="range" min="0" max="100" step="5" value="0" disabled />
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right: 3D view + MPR slice views -->
+        <section class="stage">
+          <div class="stage__bar">
+            <label for="layout" class="stage__bar-label">Layout</label>
+            <select id="layout" class="select select--compact"></select>
+            <span id="probe-readout" class="probe-readout">Hover over a slice or volume to inspect</span>
+          </div>
+
+          <div id="stage-grid" class="stage__grid" data-layout="single">
+            <div class="viewport pane" data-pane="axial" hidden>
+              <div id="view-axial" class="pane__view"></div>
+              <div class="pane__head">
+                <span class="pane__label">Axial</span>
+                <button class="pane__expand" data-expand type="button">⤢</button>
+              </div>
+              <div class="pane__foot">
+                <input type="range" id="slice-axial" class="range pane__slider" aria-label="Axial slice" />
+                <span id="slice-axial-value" class="pane__readout"></span>
+              </div>
+            </div>
+
+            <div class="viewport pane" data-pane="coronal" hidden>
+              <div id="view-coronal" class="pane__view"></div>
+              <div class="pane__head">
+                <span class="pane__label">Coronal</span>
+                <button class="pane__expand" data-expand type="button">⤢</button>
+              </div>
+              <div class="pane__foot">
+                <input type="range" id="slice-coronal" class="range pane__slider" aria-label="Coronal slice" />
+                <span id="slice-coronal-value" class="pane__readout"></span>
+              </div>
+            </div>
+
+            <div class="viewport pane" data-pane="sagittal" hidden>
+              <div id="view-sagittal" class="pane__view"></div>
+              <div class="pane__head">
+                <span class="pane__label">Sagittal</span>
+                <button class="pane__expand" data-expand type="button">⤢</button>
+              </div>
+              <div class="pane__foot">
+                <input type="range" id="slice-sagittal" class="range pane__slider" aria-label="Sagittal slice" />
+                <span id="slice-sagittal-value" class="pane__readout"></span>
+              </div>
+            </div>
+
+            <div class="viewport pane" data-pane="3d">
+              <div id="view"></div>
+              <div class="pane__head">
+                <span class="pane__label">3D</span>
+                <button class="pane__expand" data-expand type="button" hidden>⤢</button>
+              </div>
+              <div id="scalar-bar" class="scalar-bar" hidden></div>
+              <div id="orientation-snap" class="orientation-snap" aria-label="Snap camera view">
+                <button type="button" class="orientation-snap__btn" data-view="A" title="Anterior (-Y)">A</button>
+                <button type="button" class="orientation-snap__btn" data-view="P" title="Posterior (+Y)">P</button>
+                <button type="button" class="orientation-snap__btn" data-view="L" title="Left (+X)">L</button>
+                <button type="button" class="orientation-snap__btn" data-view="R" title="Right (-X)">R</button>
+                <button type="button" class="orientation-snap__btn" data-view="S" title="Superior (+Z)">S</button>
+                <button type="button" class="orientation-snap__btn" data-view="I" title="Inferior (-Z)">I</button>
+                <span class="orientation-snap__sep" aria-hidden="true"></span>
+                <button type="button" class="orientation-snap__btn" data-roll="-90" title="Roll 90° counter-clockwise">⟲</button>
+                <button type="button" class="orientation-snap__btn" data-roll="90" title="Roll 90° clockwise">⟳</button>
+                <button type="button" class="orientation-snap__btn orientation-snap__btn--wide" data-reset title="Reset camera (Anterior)">Reset</button>
+              </div>
+            </div>
           </div>
         </section>
       </main>
-    </div>
-    <div id="state-notice" class="notice" role="status" hidden>
-      <div id="state-notice-text"></div>
-      <button id="state-notice-close" class="icon-btn" type="button" aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

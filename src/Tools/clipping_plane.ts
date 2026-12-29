@@ -38,12 +38,6 @@ export interface ClippingPlaneTool {
     setFlipped(flipped: boolean): void;
     setHandlesVisible(visible: boolean): void;
     snapToAxis(axis: SnapAxis): void;
-    /** World position and unflipped normal. */
-    getPlane(): { origin: Vec3; normal: Vec3 };
-    /** The origin is kept inside the volume, so the plane can't end up out of reach. */
-    setPlane(plane: { origin?: Vec3; normal?: Vec3 }): void;
-    /** The axis the plane's normal lies along, or null when it is tilted. */
-    getAxis(): SnapAxis | null;
     reset(): void;
     isEnabled(): boolean;
     isFlipped(): boolean;
@@ -293,32 +287,6 @@ export function createClippingPlane(
             flipped = false;
             syncPlane();
             if (enabled) onChange();
-        },
-
-        getPlane() {
-            const state = widget?.getWidgetState();
-            return {
-                origin: [...((state?.getOrigin() as Vec3 | undefined) ?? [0, 0, 0])] as Vec3,
-                normal: [...((state?.getNormal() as Vec3 | undefined) ?? [0, 0, 1])] as Vec3,
-            };
-        },
-
-        setPlane({ origin, normal }) {
-            if (!widget || !currentImage) return;
-            const b = currentImage.getBounds();
-            const state = widget.getWidgetState();
-            if (origin) state.setOrigin(origin.map((v, a) => Math.min(b[2 * a + 1], Math.max(b[2 * a], v))) as Vec3);
-            if (normal) state.setNormal(normal);
-            syncPlane();
-            if (enabled) onChange();
-        },
-
-        getAxis() {
-            const n = widget?.getWidgetState().getNormal() as Vec3 | undefined;
-            if (!n) return 'Z';
-            const length = Math.hypot(...n) || 1;
-            const i = n.findIndex((c) => Math.abs(c) / length > 0.9999);
-            return i < 0 ? null : (['X', 'Y', 'Z'] as const)[i];
         },
 
         isEnabled: () => enabled,
