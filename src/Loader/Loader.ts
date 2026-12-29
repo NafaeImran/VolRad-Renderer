@@ -36,10 +36,18 @@ async function readFile (file:Blob) {
     const buffer= await file.arrayBuffer();
     return new Uint8Array(buffer);
 }
-export async function parseFile (file:Blob):Promise<Slice|null>
+export async function parseFile (file:Blob, onReadError?:()=>void):Promise<Slice|null>
 {
+    let fileBytes:Uint8Array;
+    try {
+        fileBytes = await readFile(file);
+    } catch (err) {
+        // browser can fail to read files with >260 char paths on Windows
+        onReadError?.();
+        console.warn('read failed:', err);
+        return null;
+    }
     let fileDataset:DataSet;
-    const fileBytes = await readFile(file);
     try {
         fileDataset=dicomParser.parseDicom(fileBytes);
 
@@ -457,17 +465,29 @@ function summarizeSeries(series: Slice[], modality: 'PT' | 'CT'): SeriesInfo {
 
 //parse all dicom files once and return all discovered PET and CT series
 export async function parseDicomFolder(files: Blob[]): Promise<ParsedDicomFolder> {
-    const promisedSlices = files.map((file) => parseFile(file));
+    let unreadableCount = 0;
+    const promisedSlices = files.map((file) => parseFile(file, () => { unreadableCount++; }));
     const results = await Promise.all(promisedSlices);
     const slices = results.filter((slice) => slice !== null);
 
+    if (unreadableCount > 0) {
+        console.warn(`${unreadableCount} of ${files.length} files could not be read (on Windows, paths over 260 characters can fail to open).`);
+    }
     if (slices.length === 0) {
+        if (unreadableCount > 0) {
+            throw new Error(
+                `Could not read ${unreadableCount} of ${files.length} files. On Windows, move the DICOM folder to a shorter path (e.g. C:\\dicom) to avoid the 260-character path limit.`
+            );
+        }
         throw new Error('No CT or PET image slices found in the dropped files.');
     }
     const groups = groupBySeries(slices);
     const pickedSeries = pickPetCt(groups);
     if (!pickedSeries) {
-        throw new Error('No PET series found in the dropped files.');
+        const hint = unreadableCount > 0
+            ? ` (${unreadableCount} files could not be read — on Windows, try moving the folder to a shorter path like C:\\dicom.)`
+            : '';
+        throw new Error(`No PET series found in the dropped files.${hint}`);
     }
 
     const petSeries: SeriesInfo[] = [];
