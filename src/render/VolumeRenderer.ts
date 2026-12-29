@@ -37,7 +37,121 @@ import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
 import type { RulerViewport } from '../Tools/distance_ruler';
 import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
 import { buildThresholdOpacity } from '../Tools/suv_threshold';
+import { createIsosurfaceTool, type IsosurfaceTool } from '../Tools/isosurface';
+import {
+    DEFAULT_LIGHTING,
+    DEFAULT_QUALITY,
+    type LightingState,
+    type QualityState,
+} from '../Tools/lighting_quality';
+import {
+    DEFAULT_TURNTABLE,
+    rotateAboutZ,
+    rotateDirAboutZ,
+    type TurntableState,
+} from '../Tools/cine_turntable';
+import {
+    applyGradientOpacity,
+    DEFAULT_GRADIENT_OPACITY,
+    type GradientOpacityState,
+} from '../Tools/gradient_opacity';
 
+
+export type RenderMode = 'Composite' | 'MIP' | 'MinIP' | 'Average' | 'Additive';
+
+/**
+ * Volume blend modes. Only Composite blends samples with opacity and lighting;
+ * the projection modes reduce each ray to one value (max, min, mean, sum), so
+ * shading has nothing to act on there.
+ */
+export const RENDER_MODES: Record<RenderMode, { blend: BlendMode; shaded: boolean; label: string }> = {
+    Composite: { blend: BlendMode.COMPOSITE_BLEND, shaded: true, label: 'Composite' },
+    MIP: { blend: BlendMode.MAXIMUM_INTENSITY_BLEND, shaded: false, label: 'MIP (maximum)' },
+    MinIP: { blend: BlendMode.MINIMUM_INTENSITY_BLEND, shaded: false, label: 'MinIP (minimum)' },
+    Average: { blend: BlendMode.AVERAGE_INTENSITY_BLEND, shaded: false, label: 'Average' },
+    Additive: { blend: BlendMode.ADDITIVE_INTENSITY_BLEND, shaded: false, label: 'Additive' },
+};
+
+/** Share of the PET range treated as air by default in MinIP / Average / Additive. */
+const DEFAULT_AIR_FRACTION = 0.01;
+
+const fragmentFix = (originalValue: string, replacementValue: string[], replaceAll = false) => ({
+    shaderType: 'Fragment',
+    originalValue,
+    replacementValue: ['', ...replacementValue],
+    replaceFirst: true,
+    replaceAll,
+});
+
+/** Shader text with regex characters escaped, for the replacements that use `replaceAll`. */
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const MIN_OP = 'selectedValue = OP(selectedValue, currentValue);';
+const MIN_OUT = 'gl_FragData[0] = getColorForValue(selectedValue, selectedPosVC, selectedPosIS);';
+
+/**
+ * Patches to vtk.js's volume fragment shader (checked against 38.0.9 and 38.3.3, the latest release).
+ *
+ * 1. Additive: the average/additive code tests `totalWeight` in both modes but only declares it for
+ *    Average, so Additive fails to compile and the view goes blank. Still broken in 38.3.3.
+ * 2. The "ignore air" range (volumeProperty ipScalarRange) is one [min, max] that every component
+ *    must fall inside. For fused data that can't fit CT (HU) and PET (SUV) at once, so the check is
+ *    made on the PET channel only: component 1 when fused (0 is CT), else component 0.
+ * 3. MinIP doesn't use that range at all, so the air around the patient always wins the minimum.
+ *    Here it only takes the minimum over samples inside the range, and draws nothing if none were.
+ */
+const PROJECTION_SHADER_FIXES = [
+    fragmentFix('if (totalWeight > 0.0) {', [
+        '#if vtkBlendMode == AVERAGE_INTENSITY_BLEND',
+        '    if (totalWeight > 0.0) {',
+        '#else',
+        '    if (true) {',
+        '#endif',
+    ]),
+    fragmentFix('bool valueWithinScalarRange(vec4 val) {', [
+        'bool valueWithinScalarRange(vec4 val) {',
+        '#if vtkNumberOfComponents > 1',
+        '  const int petComponent = 1;',
+        '#else',
+        '  const int petComponent = 0;',
+        '#endif',
+        '  return volume.ipScalarRangeMin[petComponent] <= val[petComponent] &&',
+        '         val[petComponent] <= volume.ipScalarRangeMax[petComponent];',
+        '}',
+        // vtk.js's original body follows; renamed so it's left unused.
+        'bool valueWithinScalarRangeAllComponents(vec4 val) {',
+    ]),
+    fragmentFix('vec4 selectedValue;', ['vec4 selectedValue;', '    bool foundInRange = false;']),
+    fragmentFix('selectedValue = getTextureValue(posIS);', [
+        'selectedValue = getTextureValue(posIS);',
+        '      foundInRange = valueWithinScalarRange(selectedValue);',
+    ]),
+    fragmentFix(escapeRegex(MIN_OP), [
+        '#if vtkBlendMode == MINIMUM_INTENSITY_BLEND',
+        '      if (valueWithinScalarRange(currentValue)) {',
+        '        selectedValue = foundInRange ? OP(selectedValue, currentValue) : currentValue;',
+        '        foundInRange = true;',
+        '      }',
+        '#else',
+        `      ${MIN_OP}`,
+        '#endif',
+    ], true),
+    fragmentFix(escapeRegex(MIN_OUT), [
+        '#if vtkBlendMode == MINIMUM_INTENSITY_BLEND',
+        '      gl_FragData[0] = foundInRange',
+        '        ? getColorForValue(selectedValue, selectedPosVC, selectedPosIS)',
+        '        : vec4(0.0);',
+        '#else',
+        `      ${MIN_OUT}`,
+        '#endif',
+    ], true),
+];
+
+/**
+ * With jittering off, every ray starts one full step in instead of at a random fraction of a step,
+ * so samples line up in slabs and the wood-grain banding becomes visible. (vtk.js 38 always jitters.)
+ */
+const NO_JITTER_FIX = fragmentFix('float jitter = 0.01 + 0.99 * fragmentSeed;', ['float jitter = 1.0;']);
 
 export class VolumeRenderer {
 
@@ -48,8 +162,19 @@ export class VolumeRenderer {
     private orientationCube: OrientationCube;
     private croppingBox: CroppingBoxTool;
     private clippingPlane: ClippingPlaneTool;
+    private isosurfaces: IsosurfaceTool;
     private cutFaceImages: vtkImageData[] = [];
     private rollAnimation?: { total: number; applied: number; start: number };
+    private renderMode: RenderMode = 'Composite';
+    private shadingRequested = false;
+    private airThreshold = 0;
+    private lighting: LightingState = { ...DEFAULT_LIGHTING };
+    private quality: QualityState = { ...DEFAULT_QUALITY };
+    private minSpacing?: number;
+    private turntable: TurntableState = { ...DEFAULT_TURNTABLE };
+    private turntableFrame = 0;
+    private turntableLastTime = 0;
+    private turntableListeners: Array<(state: TurntableState, reason: 'user' | 'interaction') => void> = [];
     private colorTransferFunction: vtkColorTransferFunction;
     private opacityTransferFunction: vtkPiecewiseFunction;
     private ctColorTransferFunction: vtkColorTransferFunction;
@@ -65,6 +190,7 @@ export class VolumeRenderer {
     private petVisible = true;
     private ctVisible = true;
     private fusionAlpha = 0.5;
+    private gradientOpacity: GradientOpacityState = { ...DEFAULT_GRADIENT_OPACITY };
     private hoverCallback?: (world: Vec3 | null) => void;
 
     constructor(container: HTMLElement) { 
@@ -79,6 +205,8 @@ export class VolumeRenderer {
         new ResizeObserver(() => this.grw?.resize()).observe(container);
 
         this.mapper = vtkVolumeMapper.newInstance();
+        this.applyShaderFixes();
+        this.mapper.setAutoAdjustSampleDistances(this.quality.autoAdjust);
         this.volume = vtkVolume.newInstance();
         this.volume.setMapper(this.mapper);
         this.colorTransferFunction = vtkColorTransferFunction.newInstance();
@@ -91,9 +219,7 @@ export class VolumeRenderer {
         prop.setRGBTransferFunction(0, this.colorTransferFunction);
         prop.setScalarOpacity(0, this.opacityTransferFunction);
         prop.setInterpolationTypeToLinear();
-        prop.setAmbient(0.25);
-        prop.setDiffuse(0.75);
-        prop.setSpecular(0.2);
+        this.applyLighting();
 
         this.orientationCube = createOrientationCube(
             this.grw.getInteractor(),
@@ -109,6 +235,7 @@ export class VolumeRenderer {
             this.mapper,
             () => this.render()
         );
+        this.isosurfaces = createIsosurfaceTool(this.grw.getRenderer(), () => this.render());
 
         //ray-probe the 3D volume on mouse hover (skip while dragging camera)
         container.addEventListener('pointermove', (e) => {
@@ -118,6 +245,13 @@ export class VolumeRenderer {
         container.addEventListener('pointerleave', () => {
             this.hoverCallback?.(null);
         });
+
+        // Grabbing the 3D view (drag, click or wheel) pauses the cine turntable.
+        const pauseOnInteraction = () => {
+            if (this.turntable.playing) this.updateTurntable({ playing: false }, 'interaction');
+        };
+        container.addEventListener('pointerdown', pauseOnInteraction, { capture: true });
+        container.addEventListener('wheel', pauseOnInteraction, { capture: true, passive: true });
     }
 
     setStudy(study: VolumeStudy) {
@@ -132,6 +266,7 @@ export class VolumeRenderer {
         this.imageData = newImage;
         this.croppingBox.setImage(newImage);
         this.clippingPlane.setImage(newImage);
+        this.isosurfaces.setStudy(study);
 
         const minSpacing = Math.min(...study.pet.geometry.spacing);
 
@@ -147,7 +282,8 @@ export class VolumeRenderer {
             ctColor: this.ctColorTransferFunction,
             spacing: Math.min(minSpacing, ...(study.ct?.geometry.spacing ?? [])),
         });
-        this.mapper.setSampleDistance(minSpacing * 0.5);
+        this.minSpacing = minSpacing;
+        this.applySampleDistance();
 
         const prop = this.volume.getProperty();
         prop.setIndependentComponents(true);
@@ -180,8 +316,93 @@ export class VolumeRenderer {
         const [low, high] = study.pet.range;
         applyColor(COLOR_MAPS[0].build([low, high]), this.colorTransferFunction);
         applyOpacity(defaultOpacity([low, high]), this.opacityTransferFunction);
+        this.setAirThreshold(low + DEFAULT_AIR_FRACTION * (high - low), false);
         this.updateComponentWeights();
+        applyGradientOpacity(
+            prop,
+            this.fused,
+            study.pet.range,
+            study.ct?.range,
+            this.gradientOpacity
+        );
         this.resetCamera();
+    }
+
+    /**
+     * MinIP, Average and Additive skip samples whose PET value is below this (in PET units),
+     * so the air around the patient doesn't drag the minimum or mean down.
+     */
+    setAirThreshold(value: number, rerender = true): void {
+        this.airThreshold = value;
+        // vtk.js (38.0.9 to 38.3.3) reads ipScalarRange as a fraction of the component's data
+        // range, not in data units, so convert using the PET component of the rendered image.
+        const scalars = this.imageData?.getPointData().getScalars();
+        const [lo, hi] = scalars ? scalars.getRange(this.fused ? 1 : 0) : [0, 1];
+        const fraction = (value - lo) / (hi - lo || 1);
+        this.volume.getProperty().setIpScalarRange(fraction, 1e30);
+        if (rerender) this.render();
+    }
+
+    getAirThreshold(): number {
+        return this.airThreshold;
+    }
+
+    /** Ambient / diffuse / specular coefficients; visible only while shading is on. */
+    setLighting(lighting: Partial<LightingState>, rerender = true): void {
+        Object.assign(this.lighting, lighting);
+        this.applyLighting();
+        if (rerender) this.render();
+    }
+
+    getLighting(): LightingState {
+        return { ...this.lighting };
+    }
+
+    /** Ray step (× smallest voxel spacing), jittering, and adaptive resolution while interacting. */
+    setQuality(quality: Partial<QualityState>, rerender = true): void {
+        const jitterChanged = quality.jittering !== undefined && quality.jittering !== this.quality.jittering;
+        Object.assign(this.quality, quality);
+        this.applySampleDistance();
+        this.mapper.setAutoAdjustSampleDistances(this.quality.autoAdjust);
+        if (jitterChanged) this.applyShaderFixes();
+        if (rerender) this.render();
+    }
+
+    getQuality(): QualityState {
+        return { ...this.quality };
+    }
+
+    /** Smallest PET voxel spacing (mm), which the sample distance is relative to. */
+    getMinSpacing(): number | undefined {
+        return this.minSpacing;
+    }
+
+    private applyLighting(): void {
+        const prop = this.volume.getProperty();
+        prop.setAmbient(this.lighting.ambient);
+        prop.setDiffuse(this.lighting.diffuse);
+        prop.setSpecular(this.lighting.specular);
+        prop.setSpecularPower(this.lighting.specularPower);
+    }
+
+    private applySampleDistance(): void {
+        if (this.minSpacing === undefined) return;
+        const distance = this.minSpacing * this.quality.sampleDistanceFactor;
+        this.mapper.setSampleDistance(distance);
+        // Only a warning threshold in vtk.js 38, but keep it above the real step count to avoid console spam.
+        const b = this.imageData?.getBounds();
+        const diagonal = b ? Math.hypot(b[1] - b[0], b[3] - b[2], b[5] - b[4]) : 0;
+        this.mapper.setMaximumSamplesPerRay(Math.max(1000, Math.ceil((diagonal / distance) * 1.1)));
+    }
+
+    /**
+     * The mapper compares its replacement list by content, so assigning a new list makes it
+     * rebuild the shader on the next render.
+     */
+    private applyShaderFixes(): void {
+        (this.mapper.getViewSpecificProperties() as Record<string, unknown>).OpenGL = {
+            ShaderReplacements: this.quality.jittering ? PROJECTION_SHADER_FIXES : [...PROJECTION_SHADER_FIXES, NO_JITTER_FIX],
+        };
     }
 
 
@@ -350,6 +571,60 @@ export class VolumeRenderer {
         requestAnimationFrame(step);
     }
 
+    /** Cine turntable: play/pause, speed (deg/s) and direction of the orbit about the head–foot axis. */
+    setTurntable(state: Partial<TurntableState>): void {
+        this.updateTurntable(state, 'user');
+    }
+
+    getTurntable(): TurntableState {
+        return { ...this.turntable };
+    }
+
+    onTurntableChange(cb: (state: TurntableState, reason: 'user' | 'interaction') => void): void {
+        this.turntableListeners.push(cb);
+    }
+
+    private updateTurntable(state: Partial<TurntableState>, reason: 'user' | 'interaction'): void {
+        const wasPlaying = this.turntable.playing;
+        Object.assign(this.turntable, state);
+        if (this.turntable.playing && !wasPlaying) {
+            this.rollAnimation = undefined;
+            this.turntableLastTime = performance.now();
+            this.turntableFrame = requestAnimationFrame(this.turntableStep);
+        } else if (!this.turntable.playing && wasPlaying) {
+            cancelAnimationFrame(this.turntableFrame);
+        }
+        for (const cb of this.turntableListeners) cb(this.getTurntable(), reason);
+    }
+
+    private turntableStep = (now: number): void => {
+        if (!this.turntable.playing) return;
+        // Clamp the step so a backgrounded tab doesn't jump when it comes back.
+        const dt = Math.min(0.1, (now - this.turntableLastTime) / 1000);
+        this.turntableLastTime = now;
+        this.orbitAboutZ(this.turntable.direction * this.turntable.speed * dt);
+        this.turntableFrame = requestAnimationFrame(this.turntableStep);
+    };
+
+    /**
+     * Orbit the camera about the world head–foot (+Z) axis through the volume centre. Unlike
+     * camera.azimuth (which turns about the view-up), this stays a true turntable after a roll
+     * or from the S/I views.
+     */
+    private orbitAboutZ(deg: number): void {
+        if (!this.study || deg === 0) return;
+        const renderer = this.grw.getRenderer();
+        const camera = renderer.getActiveCamera();
+        const [xmin, xmax, ymin, ymax, zmin, zmax] = worldBounds(this.study.pet.geometry);
+        const centre: Vec3 = [(xmin + xmax) / 2, (ymin + ymax) / 2, (zmin + zmax) / 2];
+        camera.setPosition(...rotateAboutZ(camera.getPosition() as Vec3, centre, deg));
+        camera.setFocalPoint(...rotateAboutZ(camera.getFocalPoint() as Vec3, centre, deg));
+        camera.setViewUp(...rotateDirAboutZ(camera.getViewUp() as Vec3, deg));
+        renderer.resetCameraClippingRange();
+        this.orientationCube.updateOrientation();
+        this.render();
+    }
+
     setOrientationCubeVisible(visible: boolean, rerender = true): void {
         this.orientationCube.setVisible(visible);
         if (rerender) this.render();
@@ -381,6 +656,10 @@ export class VolumeRenderer {
 
     snapClipPlane(axis: SnapAxis): void {
         this.clippingPlane.snapToAxis(axis);
+    }
+
+    getIsosurfaces(): IsosurfaceTool {
+        return this.isosurfaces;
     }
 
     resetClipPlane(): void {
@@ -516,23 +795,41 @@ export class VolumeRenderer {
         return this.ctLevel;
     }
 
-    setRenderMode(mode: 'MIP' | 'Composite', rerender = true): void {
-        switch (mode) {
-            case 'MIP':
-                this.mapper.setBlendMode(BlendMode.MAXIMUM_INTENSITY_BLEND);
-                break;
-            case 'Composite':
-                this.mapper.setBlendMode(BlendMode.COMPOSITE_BLEND);
-                break;
-        }
+    setRenderMode(mode: RenderMode, rerender = true): void {
+        this.renderMode = mode;
+        this.mapper.setBlendMode(RENDER_MODES[mode].blend);
+        this.applyShading();
         if (rerender) this.render();
     }
 
+    getRenderMode(): RenderMode {
+        return this.renderMode;
+    }
+
+    /** Remembers the user's choice; it only takes effect in modes that light their samples. */
     setShading(enabled: boolean, rerender = true): void {
-        const prop = this.volume.getProperty();
-        prop.setShade(enabled);
+        this.shadingRequested = enabled;
+        this.applyShading();
         if (rerender) this.render();
     }
+
+    private applyShading(): void {
+        this.volume.getProperty().setShade(this.shadingRequested && RENDER_MODES[this.renderMode].shaded);
+    }
+
+    setGradientOpacity(state: GradientOpacityState, rerender = true): void {
+        this.gradientOpacity = { ...state };
+        if (this.study) {
+            applyGradientOpacity(
+                this.volume.getProperty(),
+                this.fused,
+                this.study.pet.range,
+                this.study.ct?.range,
+                this.gradientOpacity
+            );
+        }
+        if (rerender) this.render();
+        }
 
 
 }

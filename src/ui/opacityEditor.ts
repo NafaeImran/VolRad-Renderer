@@ -5,6 +5,10 @@ import type vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/Piecewis
 
 export interface OpacityEditor {
     refresh(): void;
+    /** Re-map the edited curve onto a new scalar range, keeping the user's Gaussians. */
+    setRange(range: [number, number]): void;
+    /** true: full opacity over the whole range, so a MIP shows the plain colour map. false: put the previous curve back. */
+    setFlat(flat: boolean): void;
     dispose(): void;
 }
 
@@ -19,7 +23,7 @@ export function createOpacityEditor(
     initialGaussian: GaussianSpec = [0.6, 0.8, 0.3, 0.0, 0.0],
     displayRange?: [number, number],
 ): OpacityEditor {
-    const effectiveRange = displayRange ?? channel.range;
+    let effectiveRange = displayRange ?? channel.range;
     const widget = vtkPiecewiseGaussianWidget.newInstance({numberOfBins: 256, size: [326, 150]});
 
     widget.updateStyle({
@@ -47,13 +51,31 @@ export function createOpacityEditor(
     widget.applyOpacity(otf, effectiveRange);
     onChange();
 
+    let curveBeforeFlat: ReturnType<typeof widget.getGaussians> | undefined;
+
     return {
         refresh() {
             widget.render();
         },
+        setRange(range: [number, number]) {
+            effectiveRange = range;
+            widget.applyOpacity(otf, effectiveRange);
+            onChange();
+        },
+        setFlat(flat: boolean) {
+            if (flat) {
+                curveBeforeFlat ??= widget.getGaussians().map((g) => ({ ...g }));
+                widget.setGaussians([{ position: 0.5, height: 1, width: 1, xBias: 0, yBias: 2 }]);
+            } else if (curveBeforeFlat) {
+                widget.setGaussians(curveBeforeFlat);
+                curveBeforeFlat = undefined;
+            }
+            widget.render();
+        },
         dispose() {
+            // No widget.delete(): it wipes the widget's state while its histogram workers may still be
+            // running, and their callback then spins forever on the emptied histogram (vtk.js 38).
             widget.unbindMouseListeners();
-            widget.delete();
             container.innerHTML = '';
         }}
 }
