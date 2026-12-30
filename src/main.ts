@@ -43,6 +43,7 @@ import {
     type SceneState,
 } from './state/serialization';
 import { attachPopover, isPopoverOpen } from './ui/popover';
+import { hasMeasurements, shownViews, snapshotName, snapshotSize, takeSnapshot, type SnapshotView } from './Tools/snapshot';
 
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1118,19 +1119,24 @@ function showNotice(message: string, details: string[] = []): void {
 }
 byId('state-notice-close').onclick = () => (noticeEl.hidden = true);
 
+function downloadBlob(blob: Blob, name: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showNotice(`Saved as ${name}`);
+}
+
 exportStateButton.onclick = () => {
     const study = renderer.getStudy();
     if (!study) return;
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const url = URL.createObjectURL(new Blob([serializeSceneState(captureSceneState(study), now)], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `volrad-state-${stamp}.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showNotice(`Saved as ${link.download}`);
+    const json = serializeSceneState(captureSceneState(study), now);
+    downloadBlob(new Blob([json], { type: 'application/json' }), `volrad-state-${stamp}.json`);
 };
 
 importStateButton.onclick = () => stateInput.click();
@@ -1157,6 +1163,70 @@ stateInput.onchange = async () => {
         showNotice(`Could not import ${file.name}`, [err instanceof Error ? err.message : String(err)]);
     } finally {
         importStateButton.disabled = false;
+    }
+};
+
+
+// Screenshot: the views on screen, or the 3D view alone, as a PNG
+const screenshotMenu = byId('screenshot-menu');
+const screenshotViews = new Choice<'all' | '3d'>(
+    byId('screenshot-views'),
+    [{ value: 'all', label: 'All views' }, { value: '3d', label: '3D only' }],
+    'all'
+);
+const screenshotLegend = byId<HTMLInputElement>('screenshot-legend');
+const screenshotLabels = byId<HTMLInputElement>('screenshot-labels');
+const screenshotMeasurements = byId<HTMLInputElement>('screenshot-measurements');
+const screenshot2x = byId<HTMLInputElement>('screenshot-2x');
+const view3d: SnapshotView = {
+    pane: document.querySelector<HTMLElement>('[data-pane="3d"]')!,
+    capture: (scale) => renderer.capture(scale),
+};
+const snapshotViews = [...mpr.getSnapshotViews(), view3d];
+
+function viewsToCapture(): SnapshotView[] {
+    const shown = shownViews(snapshotViews);
+    return shown.length > 1 && screenshotViews.value === '3d' ? [view3d] : shown;
+}
+
+/** Offer only what is on screen to capture. */
+function syncScreenshotMenu(): void {
+    const views = viewsToCapture();
+    byId('screenshot-views').hidden = shownViews(snapshotViews).length < 2;
+    screenshotLegend.disabled = scalarBarEl.hidden || !views.includes(view3d);
+    screenshotMeasurements.disabled = !hasMeasurements(views);
+    byId('screenshot-size').textContent = `${snapshotSize(views, screenshot2x.checked ? 2 : 1).join(' × ')} px`;
+}
+attachPopover(byId<HTMLButtonElement>('screenshot-btn'), screenshotMenu);
+screenshotMenu.addEventListener('beforetoggle', syncScreenshotMenu);
+screenshotViews.onChange(syncScreenshotMenu);
+screenshot2x.onchange = syncScreenshotMenu;
+
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+const screenshotSave = byId<HTMLButtonElement>('screenshot-save');
+screenshotSave.onclick = async () => {
+    screenshotMenu.hidePopover();
+    screenshotSave.disabled = true;
+    const { playing } = renderer.getTurntable();
+    try {
+        // After a layout or camera change the views resize first and the measurements are redrawn a
+        // frame later, so hold still until both have caught up.
+        if (playing) renderer.setTurntable({ playing: false });
+        for (let i = 0; i < 3; i++) await nextFrame();
+        const png = await takeSnapshot(viewsToCapture(), {
+            scale: screenshot2x.checked ? 2 : 1,
+            legend: screenshotLegend.checked,
+            labels: screenshotLabels.checked,
+            measurements: screenshotMeasurements.checked,
+        });
+        downloadBlob(png, snapshotName(hasCT(renderer.getStudy()!)));
+    } catch (err) {
+        console.error('Screenshot failed:', err);
+        showNotice('Could not save the screenshot', [err instanceof Error ? err.message : String(err)]);
+    } finally {
+        if (playing) renderer.setTurntable({ playing: true });
+        screenshotSave.disabled = false;
     }
 };
 
