@@ -25,6 +25,8 @@ export interface MeasureCard {
     setTools(tools: Record<MeasureKind, MeasureTool>): void;
     getActive(): ActiveTool;
     activate(tool: ActiveTool): void;
+    /** Select a specific measurement and reveal the Measure card. */
+    selectItem(kind: MeasureKind, id: number): void;
     /** Drop a half-placed measurement; false if there was none. */
     cancelDraft(): boolean;
 }
@@ -146,6 +148,10 @@ export function createMeasureCard(els: MeasureCardElements, panel: CardPanel): M
             tools?.[next].setActive(true);
             panel.reveal('measure');
             scheduleRender();
+        },
+        selectItem(kind, id) {
+            select({ kind, id });
+            panel.reveal('measure');
         },
         cancelDraft: () => KINDS.some((kind) => tools?.[kind].cancelDraft()),
     };
