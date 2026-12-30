@@ -1,21 +1,20 @@
 import type { Vec3, VolumeStudy } from '../volume/VolumeStudy';
 import type { RulerViewId, RulerViewport } from './distance_ruler';
+import type { MeasureTool, MeasureToolEvents } from './measurements';
+import type { SavedProfile } from '../state/serialization';
 import { pointAlong, profilePeak, sampleLineProfile } from '../analysis/lineProfile';
 import { createLineProfileChart, formatProfileValue } from '../ui/lineProfileChart';
 
 export interface PlotOverLineElements {
-    hintEl: HTMLElement;
     chartEl: HTMLElement;
     readoutEl: HTMLElement;
     summaryEl: HTMLElement;
-    clearBtn: HTMLButtonElement;
 }
 
-export interface PlotOverLineTool {
-    setActive(active: boolean): void;
-    isActive(): boolean;
+export interface PlotOverLineTool extends MeasureTool {
     setStudy(study: VolumeStudy): void;
-    clear(): void;
+    getLine(): SavedProfile | null;
+    setLine(line: SavedProfile | null): void;
 }
 
 interface ProfileLine {
@@ -41,14 +40,19 @@ const dist = (a: Vec3, b: Vec3) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a
  * PET / CT values along it are charted. Endpoints can be dragged; hovering the chart marks the
  * matching point on the line.
  */
-export function createPlotOverLineTool(viewports: RulerViewport[], els: PlotOverLineElements): PlotOverLineTool {
-    const { hintEl, chartEl, readoutEl, summaryEl, clearBtn } = els;
+export function createPlotOverLineTool(
+    viewports: RulerViewport[],
+    els: PlotOverLineElements,
+    events: MeasureToolEvents
+): PlotOverLineTool {
+    const { chartEl, readoutEl, summaryEl } = els;
     let study: VolumeStudy | undefined;
     let active = false;
     let line: ProfileLine | null = null;
     let draft: ProfileLine | null = null;
     let dragging: { end: 'a' | 'b'; viewId: RulerViewId } | null = null;
     let hoverT: number | null = null;
+    let selected = false;
     let redrawQueued = false;
     let profileQueued = false;
 
@@ -66,14 +70,13 @@ export function createPlotOverLineTool(viewports: RulerViewport[], els: PlotOver
     }
 
     const updateHint = () => {
-        if (!active) hintEl.textContent = 'Turn on to draw a line on a slice or the 3D view';
-        else if (draft) hintEl.textContent = `Click the end point in ${draft.viewLabel} (Esc to cancel)`;
-        else if (line) hintEl.textContent = 'Drag A or B to adjust · click elsewhere to draw a new line';
-        else hintEl.textContent = 'Click the start point, then the end point';
+        if (!active) return;
+        if (draft) events.onHint(`Click the end point in ${draft.viewLabel} (Esc to cancel)`);
+        else if (line) events.onHint('Drag A or B to adjust · click elsewhere to draw a new line');
+        else events.onHint('Click two points to plot PET and CT along the line');
     };
 
     const updateSummary = (profile: ReturnType<typeof sampleLineProfile> | null) => {
-        clearBtn.disabled = !line;
         if (!profile) {
             summaryEl.textContent = '';
             return;
@@ -112,7 +115,7 @@ export function createPlotOverLineTool(viewports: RulerViewport[], els: PlotOver
         const p2 = vp.worldToLocal(l.b);
         if (!p1 || !p2) return;
         const g = svgEl('g', {
-            class: `profile-item${isDraft ? ' profile-item--draft' : ''}${dimmed ? ' ruler-item--dim' : ''}`,
+            class: `profile-item${isDraft ? ' profile-item--draft' : ''}${dimmed ? ' ruler-item--dim' : ''}${selected && !isDraft ? ' profile-item--selected' : ''}`,
         });
         g.appendChild(svgEl('line', { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], class: 'ruler-line__halo' }));
         g.appendChild(svgEl('line', { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], class: 'profile-line' }));
@@ -167,7 +170,7 @@ export function createPlotOverLineTool(viewports: RulerViewport[], els: PlotOver
         vp.onViewChange(scheduleRedraw);
 
         vp.container.addEventListener('pointerdown', (e) => {
-            if (!active || e.button !== 0 || e.shiftKey) return;
+            if (!active || e.button !== 0 || e.shiftKey || e.altKey) return;
             e.preventDefault();
             e.stopPropagation();
 
@@ -176,6 +179,7 @@ export function createPlotOverLineTool(viewports: RulerViewport[], els: PlotOver
                 if (end) {
                     dragging = { end, viewId: vp.id };
                     vp.container.setPointerCapture(e.pointerId);
+                    events.onSelect(1);
                     return;
                 }
             }
@@ -187,6 +191,8 @@ export function createPlotOverLineTool(viewports: RulerViewport[], els: PlotOver
                     line = { ...draft, b: world };
                     hoverT = null;
                     scheduleProfile();
+                    events.onChange();
+                    events.onSelect(1);
                 }
                 draft = null;
             } else {
@@ -204,6 +210,7 @@ export function createPlotOverLineTool(viewports: RulerViewport[], els: PlotOver
                 const world = vp.clientToWorld(e.clientX, e.clientY);
                 if (!world) return;
                 line[dragging.end] = world;
+                events.onChange();
                 scheduleProfile();
                 scheduleRedraw();
                 return;
@@ -226,26 +233,17 @@ export function createPlotOverLineTool(viewports: RulerViewport[], els: PlotOver
         }, { capture: true });
     }
 
-    window.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && draft) {
-            draft = null;
-            updateHint();
-            scheduleRedraw();
-        }
-    });
-
     const clear = () => {
         line = null;
         draft = null;
         dragging = null;
         hoverT = null;
+        events.onChange();
         updateHint();
         scheduleProfile();
         scheduleRedraw();
     };
-    clearBtn.onclick = clear;
 
-    updateHint();
     updateSummary(null);
 
     return {
@@ -259,7 +257,30 @@ export function createPlotOverLineTool(viewports: RulerViewport[], els: PlotOver
             updateHint();
             scheduleRedraw();
         },
-        isActive: () => active,
+        cancelDraft() {
+            if (!draft) return false;
+            draft = null;
+            updateHint();
+            scheduleRedraw();
+            return true;
+        },
+        // There is one profile at a time: drawing a new line replaces it.
+        getItems: () => (line
+            ? [{ id: 1, name: `Profile · ${line.viewLabel}`, value: `${dist(line.a, line.b).toFixed(1)} mm` }]
+            : []),
+        getLine: () => (line ? { a: [...line.a], b: [...line.b], viewId: line.viewId } : null),
+        setLine(next) {
+            clear();
+            if (!next) return;
+            line = { ...next, viewLabel: viewports.find((vp) => vp.id === next.viewId)?.label ?? '' };
+            events.onChange();
+            updateHint();
+        },
+        select(id) {
+            selected = id !== null;
+            scheduleRedraw();
+        },
+        remove: clear,
         setStudy(next) {
             study = next;
             clear();
