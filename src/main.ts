@@ -8,35 +8,61 @@ import {
 } from './Loader/Loader';
 import { COLOR_MAPS, CT_COLOR_MAPS } from './render/transferFunctions';
 import { createOpacityEditor, type GaussianSpec, type OpacityEditor } from './ui/opacityEditor';
-import { createCtWindowLevelControl, windowLevelRange } from './Tools/ct_window_level';
-import { createFusionBlendControl } from './Tools/fusion_blend';
-import { createMprLayoutControl } from './Tools/mpr_layout';
+import { buildCtWindowOpacity, createCtWindowLevelControl, CT_WL_PRESETS, windowLevelRange } from './Tools/ct_window_level';
+import { createFusionBlendControl, formatFusionLabel } from './Tools/fusion_blend';
+import { createMprLayoutControl, type StageLayout } from './Tools/mpr_layout';
 import { MprViews, type MprOrientation, type MprPaneElements } from './render/MprView';
 import { createScalarBarOverlay, type ScalarBarChannel } from './Tools/scalar_bar';
 import { createSeriesPickerControl } from './Tools/series_picker';
 import { createHoverProbeControl } from './Tools/hover_probe';
 import { createDistanceRulerTool } from './Tools/distance_ruler';
-import { createSuvRangeControl } from './Tools/suv_range';
-import { createSuvThresholdControl } from './Tools/suv_threshold';
-import { createVoiTool } from './Tools/voi_stats';
+import { createSuvRangeControl, SUV_RANGE_PRESETS } from './Tools/suv_range';
+import { createSuvThresholdControl, type ThresholdMode } from './Tools/suv_threshold';
+import { createVoiTool, type VoiShape } from './Tools/voi_stats';
 import { createGradientOpacityControl } from './Tools/gradient_opacity';
 import { createColorMapEditorControl, type ColorMapEditorState } from './Tools/colormap_editor';
 import { createIsosurfacePanel } from './Tools/isosurface';
 import { createPlotOverLineTool } from './Tools/plot_over_line';
 import { createAngleTool } from './Tools/angle_measure';
 import { createLightingQualityControl } from './Tools/lighting_quality';
-import { createThickSlabControl } from './Tools/thick_slab';
+import { createThickSlabControl, SLAB_MODES, slabLabel, type SlabMode, type SlabSettings, DEFAULT_SLAB } from './Tools/thick_slab';
 import { createTurntableControl } from './Tools/cine_turntable';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
+import { createCardPanel } from './ui/cardPanel';
+import { Choice, SliderField, trimNumber } from './ui/controls';
+import { createMeasureCard, type ActiveTool } from './ui/measureCard';
+import {
+    parseSceneState,
+    remapGaussians,
+    sameGrid,
+    serializeSceneState,
+    studyFingerprint,
+    type PartialSceneState,
+    type SavedIsosurface,
+    type SceneState,
+} from './state/serialization';
+import { attachPopover, isPopoverOpen } from './ui/popover';
 
+
+const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const sliderFields = new Map<string, SliderField>();
+const sliderField = (id: string) => {
+    const field = new SliderField(byId<HTMLInputElement>(id));
+    sliderFields.set(id, field);
+    return field;
+};
+
+// Cards: how the data looks (left) and the tools in use (right of the views)
+const leftPanelEl = byId('left-panel');
+const toolPaneEl = byId('tool-pane');
+const leftPanel = createCardPanel(leftPanelEl, { storageKey: 'volrad.layout.left', defaultOpen: false });
+const toolPane = createCardPanel(toolPaneEl, { storageKey: 'volrad.layout.tools', defaultOpen: true, autoHide: true });
 
 const renderer = new VolumeRenderer(document.getElementById('view')!);
 const infoEl = document.getElementById('info') as HTMLParagraphElement;
 const opacityEditorEl = document.getElementById('opacity-editor')!;
-const ctWlCardEl = document.getElementById('ct-wl-card')!;
-const ctCmapCardEl = document.getElementById('ct-cmap-card')!;
-const ctOpacityCardEl = document.getElementById('ct-opacity-card')!;
+const opacityLockNoteEl = document.getElementById('opacity-lock-note')!;
 const ctOpacityEditorEl = document.getElementById('ct-opacity-editor')!;
 const scalarBarEl = document.getElementById('scalar-bar')!;
 const scalarBar = createScalarBarOverlay(scalarBarEl);
@@ -55,10 +81,15 @@ const mpr = new MprViews(
     renderer.getColorTransferFunction()!
 );
 
-// Layout Logic: 3D only vs 2x2 MPR + 3D, any pane can be expanded
-createMprLayoutControl(
+// Layout Logic: 3D only vs 2x2 MPR + 3D, any pane can be expanded.
+// The slab and the crosshairs act on the slices, so their controls only show in 2x2.
+const stageLayout = createMprLayoutControl(
     document.getElementById('stage-grid')!,
-    document.getElementById('layout') as HTMLSelectElement
+    new Choice<StageLayout>(byId('layout')),
+    (layout) => {
+        leftPanel.setVisible('slab', layout === 'quad');
+        byId('crosshairs-item').hidden = layout !== 'quad';
+    }
 );
 
 
@@ -87,6 +118,7 @@ function applyPetColorMap(rerender = true): void {
 
 const colorMapEditor = createColorMapEditorControl(
     cmapBarEl,
+    byId('cmap-stop-actions'),
     cmapStopColorInput,
     cmapStopLabelEl,
     cmapAddStopBtn,
@@ -123,6 +155,7 @@ function applyCtColorMap(rerender = true): void {
 
 const ctColorMapEditor = createColorMapEditorControl(
     ctCmapBarEl,
+    byId('ct-cmap-stop-actions'),
     ctCmapStopColorInput,
     ctCmapStopLabelEl,
     ctCmapAddStopBtn,
@@ -138,11 +171,11 @@ ctColorMapSelect.onchange = () => ctColorMapEditor.loadPreset(ctColorMapSelect.v
 
 
 // PET SUV Range Rescaling Logic
-const suvPresetSelect = document.getElementById('suv-preset') as HTMLSelectElement;
+const suvPresetChips = new Choice(byId('suv-preset'), SUV_RANGE_PRESETS.map((p) => ({ value: p.name, label: p.name })));
 const suvMinInput = document.getElementById('suv-min') as HTMLInputElement;
 const suvMaxInput = document.getElementById('suv-max') as HTMLInputElement;
 const suvRange = createSuvRangeControl(
-    suvPresetSelect,
+    suvPresetChips,
     suvMinInput,
     suvMaxInput,
     (displayRange) => {
@@ -167,7 +200,7 @@ const orthoCheckbox = document.getElementById('ortho') as HTMLInputElement;
 orthoCheckbox.onchange = () => renderer.setParallelProjection(orthoCheckbox.checked);
 
 // Projection modes (MIP, MinIP, Average, Additive) read best without perspective, so they turn orthographic on.
-// Shading only applies to Composite, so its switch is greyed out (but remembered) in the other modes.
+// Shading only applies to Composite, so its switch is hidden (but remembered) in the other modes.
 renderModeSelect.onchange = () => {
     const mode = renderModeSelect.value as RenderMode;
     renderer.setRenderMode(mode, false);
@@ -176,9 +209,10 @@ renderModeSelect.onchange = () => {
         orthoCheckbox.checked = true;
         renderer.setParallelProjection(true, false);
     }
-    shadingCheckbox.disabled = projection;
-    shadingCheckbox.title = projection ? `Shading does not apply in ${mode} mode` : '';
+    byId('shade-field').hidden = projection;
     airThresholdField.hidden = !AIR_SKIPPING_MODES.has(mode);
+    // A flat PET opacity (cine preset) would make Composite a solid block.
+    if (!projection) opacityEditor?.setFlat(false);
     exitPetMipCine(true); // picking another mode leaves the cine preset (no-op when it's off)
     syncLightingActive();
     renderer.render();
@@ -214,10 +248,9 @@ showCtCheckbox.onchange = () => {
 
 
 // Fusion Blend Ratio Logic
-const fusionBlendSlider = document.getElementById('fusion-blend') as HTMLInputElement;
 const fusionBlendValue = document.getElementById('fusion-blend-value') as HTMLSpanElement;
 const fusionBlend = createFusionBlendControl(
-    fusionBlendSlider,
+    sliderField('fusion-blend'),
     fusionBlendValue,
     (alpha) => {
         renderer.setFusionAlpha(alpha);
@@ -229,21 +262,15 @@ const fusionBlend = createFusionBlendControl(
 
 // CT Window / Level Logic
 const ctWlPresetSelect = document.getElementById('ct-wl-preset') as HTMLSelectElement;
-const ctWindowSlider = document.getElementById('ct-window') as HTMLInputElement;
-const ctLevelSlider = document.getElementById('ct-level') as HTMLInputElement;
-const ctWindowValue = document.getElementById('ct-window-value') as HTMLSpanElement;
-const ctLevelValue = document.getElementById('ct-level-value') as HTMLSpanElement;
 const ctWindowLevel = createCtWindowLevelControl(
     ctWlPresetSelect,
-    ctWindowSlider,
-    ctLevelSlider,
-    ctWindowValue,
-    ctLevelValue,
+    sliderField('ct-window'),
+    sliderField('ct-level'),
     (w, l) => {
         renderer.setCtWindowLevel(w, l, false);
-        const range = windowLevelRange(w, l);
-        const study = renderer.getStudy();
-        ctColorMapEditor.setRange(range, study?.ct?.units ?? 'HU');
+        // Window/level also sets the CT opacity in 3D, so the editor shows that curve.
+        ctOpacityEditor?.showCurve(buildCtWindowOpacity(w, l));
+        ctColorMapEditor.setRange(windowLevelRange(w, l), renderer.getStudy()?.ct?.units ?? 'HU');
         applyCtColorMap(true);
     },
     renderer.getCtWindow(),
@@ -262,19 +289,15 @@ shadingCheckbox.onchange = () => {
 };
 
 // Lighting & ray-casting quality
-const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const lightingQuality = createLightingQualityControl(
     {
-        ambient: byId('light-ambient'),
-        diffuse: byId('light-diffuse'),
-        specular: byId('light-specular'),
-        specularPower: byId('light-specular-power'),
-        ambientValue: byId('light-ambient-value'),
-        diffuseValue: byId('light-diffuse-value'),
-        specularValue: byId('light-specular-value'),
-        specularPowerValue: byId('light-specular-power-value'),
+        ambient: sliderField('light-ambient'),
+        diffuse: sliderField('light-diffuse'),
+        specular: sliderField('light-specular'),
+        specularPower: sliderField('light-specular-power'),
+        lightingGroup: byId('lighting-group'),
         lightingNote: byId('lighting-note'),
-        sampleDistance: byId('sample-distance'),
+        sampleDistance: sliderField('sample-distance'),
         sampleDistanceValue: byId('sample-distance-value'),
         jittering: byId('ray-jitter'),
         autoAdjust: byId('auto-adjust'),
@@ -287,19 +310,27 @@ const lightingQuality = createLightingQualityControl(
 function syncLightingActive(): void {
     const mode = renderer.getRenderMode();
     if (!RENDER_MODES[mode].shaded) lightingQuality.setLightingActive(false, `Lighting doesn't apply in ${mode} mode.`);
-    else if (!shadingCheckbox.checked) lightingQuality.setLightingActive(false, 'Turn on Shading to use the lighting sliders.');
+    else if (!shadingCheckbox.checked) lightingQuality.setLightingActive(false, 'Turn on Shading in the View card to use the lighting sliders.');
     else lightingQuality.setLightingActive(true);
 }
 syncLightingActive();
 
 // Thick-slab MPR: MIP / MinIP / Mean over a slab around each 2D slice
+let slabSettings: SlabSettings = DEFAULT_SLAB;
+const slabModeChoice = new Choice<SlabMode>(
+    byId('slab-mode'),
+    (Object.keys(SLAB_MODES) as SlabMode[]).map((mode) => ({ value: mode, label: mode, title: SLAB_MODES[mode].label }))
+);
 createThickSlabControl(
     {
-        thickness: byId('slab-thickness'),
-        thicknessValue: byId('slab-thickness-value'),
-        mode: byId('slab-mode'),
+        thickness: sliderField('slab-thickness'),
+        mode: slabModeChoice,
+        modeField: byId('slab-mode-field'),
     },
-    (slab) => mpr.setSlab(slab)
+    (slab) => {
+        slabSettings = slab;
+        mpr.setSlab(slab);
+    }
 );
 
 // Cine turntable: auto-rotate the 3D view about the patient's long axis.
@@ -325,7 +356,7 @@ function setAndNotify(el: HTMLSelectElement | HTMLInputElement, value: string | 
         if (el.value === value) return;
         el.value = value;
     }
-    el.dispatchEvent(new Event('change'));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 function syncCinePresetButton(): void {
@@ -350,8 +381,8 @@ function enterPetMipCine(): void {
     setAndNotify(showPetCheckbox, true);
     if (!showCtCheckbox.disabled) setAndNotify(showCtCheckbox, false);
     // The default curve fades out the highest uptake, which would hide the hottest lesions in a MIP.
-    // An active SUV threshold has its own curve that keeps them, so leave that one alone.
-    if (!suvThreshold.isEnabled()) opacityEditor?.setFlat(true);
+    // (While the SUV threshold is on, its own curve is used instead.)
+    opacityEditor?.setFlat(true);
     beforeCine = saved;
     syncCinePresetButton();
     renderer.setCameraView('A');
@@ -370,7 +401,6 @@ function exitPetMipCine(keepMode = false): void {
         colorMapEditor.setState(saved.colorEditor);
     }
     opacityEditor?.setFlat(false);
-    renderer.setPetThreshold(suvThreshold.getCutoff(), false);
     if (!keepMode) setAndNotify(renderModeSelect, saved.mode);
     if (!keepMode || RENDER_MODES[renderModeSelect.value as RenderMode].shaded) setAndNotify(orthoCheckbox, saved.ortho);
     setAndNotify(showPetCheckbox, saved.showPet);
@@ -381,7 +411,7 @@ function exitPetMipCine(keepMode = false): void {
 createTurntableControl(
     {
         playButton: byId('cine-play'),
-        speed: byId('cine-speed'),
+        speed: sliderField('cine-speed'),
         speedValue: byId('cine-speed-value'),
         direction: byId('cine-direction'),
         presetButton: cinePresetBtn,
@@ -395,23 +425,22 @@ createTurntableControl(
 // Gradient Opacity Modulation Logic
 const gradOpEnabled = document.getElementById('grad-op-enabled') as HTMLInputElement;
 const gradOpTarget = document.getElementById('grad-op-target') as HTMLSelectElement;
-const gradOpMin = document.getElementById('grad-op-min') as HTMLInputElement;
-const gradOpMax = document.getElementById('grad-op-max') as HTMLInputElement;
-const gradOpMinAlpha = document.getElementById('grad-op-min-alpha') as HTMLInputElement;
-const gradOpMinValue = document.getElementById('grad-op-min-value') as HTMLSpanElement;
-const gradOpMaxValue = document.getElementById('grad-op-max-value') as HTMLSpanElement;
-const gradOpMinAlphaValue = document.getElementById('grad-op-min-alpha-value') as HTMLSpanElement;
 const gradientOpacity = createGradientOpacityControl(
     gradOpEnabled,
     gradOpTarget,
-    gradOpMin,
-    gradOpMax,
-    gradOpMinAlpha,
-    gradOpMinValue,
-    gradOpMaxValue,
-    gradOpMinAlphaValue,
+    sliderField('grad-op-min'),
+    sliderField('grad-op-max'),
+    sliderField('grad-op-min-alpha'),
     (state) => renderer.setGradientOpacity(state)
 );
+gradOpEnabled.addEventListener('change', () => syncCardSwitch('gradient', gradOpEnabled.checked, 'grad-op'));
+
+/** Turning a header switch on shows the card's options and opens it; turning it off folds the card. */
+function syncCardSwitch(card: string, on: boolean, prefix: string): void {
+    byId(`${prefix}-fields`).hidden = !on;
+    byId(`${prefix}-off`).hidden = on;
+    leftPanel.setOpen(card, on);
+}
 
 
 // Color Legend Logic
@@ -419,13 +448,10 @@ const showLegendCheckbox = document.getElementById('show-legend') as HTMLInputEl
 showLegendCheckbox.onchange = () => scalarBar.setVisible(showLegendCheckbox.checked);
 
 
-// Orientation Cube Logic
+// Orientation Cube Logic (the camera buttons stay when the cube is hidden)
 const showOrientationCheckbox = document.getElementById('show-orientation') as HTMLInputElement;
 const orientationSnapEl = document.getElementById('orientation-snap')!;
-showOrientationCheckbox.onchange = () => {
-    renderer.setOrientationCubeVisible(showOrientationCheckbox.checked);
-    orientationSnapEl.hidden = !showOrientationCheckbox.checked;
-};
+showOrientationCheckbox.onchange = () => renderer.setOrientationCubeVisible(showOrientationCheckbox.checked);
 orientationSnapEl.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!btn) return;
@@ -448,7 +474,6 @@ renderer.onHover((world) => hoverProbe.update(renderer.getStudy(), world, '3d'))
 
 
 // Clipping Plane Logic
-const clipEnabledCheckbox = document.getElementById('clip-enabled') as HTMLInputElement;
 const clipHandlesCheckbox = document.getElementById('clip-handles') as HTMLInputElement;
 const clipFlipCheckbox = document.getElementById('clip-flip') as HTMLInputElement;
 const clipSnapX = document.getElementById('clip-snap-x') as HTMLButtonElement;
@@ -456,16 +481,6 @@ const clipSnapY = document.getElementById('clip-snap-y') as HTMLButtonElement;
 const clipSnapZ = document.getElementById('clip-snap-z') as HTMLButtonElement;
 const clipResetButton = document.getElementById('clip-reset') as HTMLButtonElement;
 
-clipEnabledCheckbox.onchange = () => {
-    const enabled = clipEnabledCheckbox.checked;
-    clipHandlesCheckbox.disabled = !enabled;
-    clipFlipCheckbox.disabled = !enabled;
-    clipSnapX.disabled = !enabled;
-    clipSnapY.disabled = !enabled;
-    clipSnapZ.disabled = !enabled;
-    clipResetButton.disabled = !enabled;
-    renderer.setClipPlaneEnabled(enabled);
-};
 clipHandlesCheckbox.onchange = () => renderer.setClipPlaneHandlesVisible(clipHandlesCheckbox.checked);
 clipFlipCheckbox.onchange = () => renderer.setClipPlaneFlipped(clipFlipCheckbox.checked);
 clipSnapX.onclick = () => renderer.snapClipPlane('X');
@@ -475,65 +490,57 @@ clipResetButton.onclick = () => {
     clipFlipCheckbox.checked = false;
     renderer.resetClipPlane();
 };
+renderer.onClipChange(() => scheduleSummaries());
 
 
 // Crosshair Navigation Logic
 const showCrosshairsCheckbox = document.getElementById('show-crosshairs') as HTMLInputElement;
 showCrosshairsCheckbox.onchange = () => mpr.setCrosshairsEnabled(showCrosshairsCheckbox.checked);
+mpr.setCrosshairsEnabled(showCrosshairsCheckbox.checked);
 mpr.onNavigate((world) => hoverProbe.update(renderer.getStudy(), world, '2d'));
 
 
-// Reset Camera Logic
-const resetCameraButton = document.getElementById('reset-camera') as HTMLButtonElement;
-resetCameraButton.onclick = () => {renderer.resetCamera(); renderer.render(); mpr.resetCameras();};
-
-
 // 3D Cropping Box Logic
-const cropEnabledCheckbox = document.getElementById('crop-enabled') as HTMLInputElement;
 const cropHandlesCheckbox = document.getElementById('crop-handles') as HTMLInputElement;
 const cropResetButton = document.getElementById('crop-reset') as HTMLButtonElement;
 
-cropEnabledCheckbox.onchange = () => {
-    const enabled = cropEnabledCheckbox.checked;
-    cropHandlesCheckbox.disabled = !enabled;
-    cropResetButton.disabled = !enabled;
-    renderer.setCropEnabled(enabled);
-};
 cropHandlesCheckbox.onchange = () => renderer.setCropHandlesVisible(cropHandlesCheckbox.checked);
 cropResetButton.onclick = () => renderer.resetCrop();
 
 
-// 2D / 3D Distance Ruler Logic
-const rulerActiveCheckbox = document.getElementById('ruler-active') as HTMLInputElement;
-const rulerListEl = document.getElementById('ruler-list')!;
-const rulerClearButton = document.getElementById('ruler-clear') as HTMLButtonElement;
-const rulerHintEl = document.getElementById('ruler-hint')!;
-const distanceRuler = createDistanceRulerTool(
-    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
-    rulerListEl,
-    rulerClearButton,
-    rulerHintEl
+// Measure tools: Distance, Angle, VOI and Profile share the left button, one card and one list
+const measureCard = createMeasureCard(
+    {
+        toolbar: new Choice<ActiveTool>(byId('measure-tool'), undefined, 'navigate'),
+        hint: byId('measure-hint'),
+        list: byId('measure-list'),
+        clearButton: byId('measure-clear'),
+        voiFields: byId('voi-fields'),
+        profileFields: byId('profile-fields'),
+    },
+    toolPane
 );
-
-// 3D VOI SUV Statistics Logic
-const voiActiveCheckbox = document.getElementById('voi-active') as HTMLInputElement;
-const voiShapeSelect = document.getElementById('voi-shape') as HTMLSelectElement;
-const voiRadiusSlider = document.getElementById('voi-radius') as HTMLInputElement;
-const voiRadiusValue = document.getElementById('voi-radius-value') as HTMLSpanElement;
-const voiListEl = document.getElementById('voi-list')!;
-const voiStatsEl = document.getElementById('voi-stats')!;
-const voiClearButton = document.getElementById('voi-clear') as HTMLButtonElement;
-const voiHintEl = document.getElementById('voi-hint')!;
+const measureViewports = [renderer.getRulerViewport(), ...mpr.getRulerViewports()];
+const distanceRuler = createDistanceRulerTool(measureViewports, measureCard.events('distance'));
+const angleTool = createAngleTool(measureViewports, measureCard.events('angle'));
 const voiTool = createVoiTool(
-    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
-    voiShapeSelect,
-    voiRadiusSlider,
-    voiRadiusValue,
-    voiListEl,
-    voiStatsEl,
-    voiClearButton,
-    voiHintEl
+    measureViewports,
+    new Choice<VoiShape>(byId('voi-shape'), [{ value: 'sphere', label: 'Sphere' }, { value: 'box', label: 'Box' }], 'sphere'),
+    sliderField('voi-radius'),
+    byId('voi-stats'),
+    measureCard.events('voi')
 );
+// Profile: PET / CT values along a drawn line
+const plotOverLine = createPlotOverLineTool(
+    measureViewports,
+    {
+        chartEl: byId('profile-chart'),
+        readoutEl: byId('profile-readout'),
+        summaryEl: byId('profile-summary'),
+    },
+    measureCard.events('profile')
+);
+measureCard.setTools({ distance: distanceRuler, angle: angleTool, voi: voiTool, profile: plotOverLine });
 
 // Isosurfaces: marching-cubes shells on the PET or CT channel
 const isosurfacePanel = createIsosurfacePanel(
@@ -549,73 +556,98 @@ const isosurfacePanel = createIsosurfacePanel(
     renderer.getIsosurfaces()
 );
 
-// Plot Over Line: PET / CT intensity profile along a drawn line
-const profileActiveCheckbox = document.getElementById('profile-active') as HTMLInputElement;
-const plotOverLine = createPlotOverLineTool(
-    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
-    {
-        hintEl: document.getElementById('profile-hint') as HTMLElement,
-        chartEl: document.getElementById('profile-chart') as HTMLElement,
-        readoutEl: document.getElementById('profile-readout') as HTMLElement,
-        summaryEl: document.getElementById('profile-summary') as HTMLElement,
-        clearBtn: document.getElementById('profile-clear') as HTMLButtonElement,
-    }
-);
-
-// Angle: 3-point protractor on the slices or the 3D view
-const angleActiveCheckbox = document.getElementById('angle-active') as HTMLInputElement;
-const angleTool = createAngleTool(
-    [renderer.getRulerViewport(), ...mpr.getRulerViewports()],
-    document.getElementById('angle-list') as HTMLElement,
-    document.getElementById('angle-clear') as HTMLButtonElement,
-    document.getElementById('angle-hint') as HTMLElement
-);
-
-// Ruler, Angle, VOI and Profile modes all take left-clicks, so only one can be on at a time.
-// The others are switched off before the chosen one turns on (they share the crosshair cursor).
-const clickModes = [
-    { checkbox: rulerActiveCheckbox, tool: distanceRuler },
-    { checkbox: angleActiveCheckbox, tool: angleTool },
-    { checkbox: voiActiveCheckbox, tool: voiTool },
-    { checkbox: profileActiveCheckbox, tool: plotOverLine },
-];
-for (const mode of clickModes) {
-    mode.checkbox.onchange = () => {
-        if (mode.checkbox.checked) {
-            for (const other of clickModes) {
-                if (other !== mode && other.checkbox.checked) {
-                    other.checkbox.checked = false;
-                    other.tool.setActive(false);
-                }
-            }
-        }
-        mode.tool.setActive(mode.checkbox.checked);
-    };
+// Tool pane: each toolbar button turns its tool on and shows its card; the card's × turns it off
+const paneTools: Record<string, { button: HTMLButtonElement; setOn: (on: boolean) => void }> = {
+    clip: { button: byId('tool-clip'), setOn: (on) => renderer.setClipPlaneEnabled(on) },
+    crop: { button: byId('tool-crop'), setOn: (on) => renderer.setCropEnabled(on) },
+    // Closing the card keeps the surfaces; Clear all removes them.
+    isosurface: { button: byId('tool-isosurface'), setOn: () => {} },
+};
+function setPaneTool(id: string, on: boolean): void {
+    const { button, setOn } = paneTools[id];
+    button.setAttribute('aria-pressed', String(on));
+    setOn(on);
+    if (on) toolPane.reveal(id);
+    else toolPane.setVisible(id, false);
 }
+for (const [id, { button }] of Object.entries(paneTools)) {
+    button.onclick = () => setPaneTool(id, button.getAttribute('aria-pressed') !== 'true');
+}
+
+const measureChoice = byId('measure-tool');
+const focusActiveMeasureButton = () =>
+    measureChoice.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+measureChoice.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-value]');
+    if (btn) measureCard.activate(btn.dataset.value as ActiveTool);
+});
+// The card is about to disappear, so hand its focus to the toolbar.
+toolPane.onClose((id) => {
+    if (id === 'measure') {
+        measureCard.activate('navigate');
+        focusActiveMeasureButton();
+    } else {
+        setPaneTool(id, false);
+        paneTools[id].button.focus();
+    }
+});
+
+
+// Popovers and keyboard
+attachPopover(byId<HTMLButtonElement>('overlays-btn'), byId('overlays-menu'), 'left');
+attachPopover(byId<HTMLButtonElement>('shortcuts-btn'), byId('shortcuts'));
+
+document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || isPopoverOpen()) return;
+    const typing = (e.target as HTMLElement).matches?.('input:not([type="range"], [type="checkbox"]), select, textarea');
+    if (typing) return;
+    if (e.key === 'Escape') {
+        if (measureCard.cancelDraft()) return;
+        if (measureCard.getActive() !== 'navigate') {
+            const inPane = toolPaneEl.contains(document.activeElement);
+            measureCard.activate('navigate');
+            if (inPane) focusActiveMeasureButton();
+        } else {
+            stageLayout.collapse();
+        }
+    } else if (e.key === 'f' || e.key === 'F') {
+        renderer.resetCamera();
+        renderer.render();
+        mpr.resetCameras();
+    }
+});
 
 
 // SUV Thresholding / Hotspot Isolation Logic
 const thresholdEnabledCheckbox = document.getElementById('threshold-enabled') as HTMLInputElement;
-const thresholdModeSelect = document.getElementById('threshold-mode') as HTMLSelectElement;
-const thresholdValueSlider = document.getElementById('threshold-value') as HTMLInputElement;
-const thresholdReadoutEl = document.getElementById('threshold-readout') as HTMLSpanElement;
-const thresholdStatsEl = document.getElementById('threshold-stats') as HTMLParagraphElement;
+const thresholdModeChoice = new Choice<ThresholdMode>(
+    byId('threshold-mode'),
+    [{ value: 'absolute', label: 'SUV' }, { value: 'relative', label: '% of max' }],
+    'absolute'
+);
 const suvThreshold = createSuvThresholdControl(
     thresholdEnabledCheckbox,
-    thresholdModeSelect,
-    thresholdValueSlider,
-    thresholdReadoutEl,
-    thresholdStatsEl,
+    thresholdModeChoice,
+    sliderField('threshold-value'),
+    byId('threshold-readout'),
+    byId('threshold-stats'),
     (cutoff) => {
         mpr.setPetThreshold(cutoff);
-        if (cutoff !== null) {
-            renderer.setPetThreshold(cutoff);
-        } else {
-            rebuildOpacityEditor();
-            renderer.render();
-        }
+        renderer.setPetThreshold(cutoff, false);
+        syncOpacityLock();
+        renderer.render();
     }
 );
+thresholdEnabledCheckbox.addEventListener('change', () => syncCardSwitch('threshold', thresholdEnabledCheckbox.checked, 'threshold'));
+
+/** The threshold replaces the PET opacity curve, so lock the curve meanwhile; it comes back as it was. */
+function syncOpacityLock(): void {
+    const locked = suvThreshold.getCutoff() !== null;
+    opacityEditor?.setLocked(locked);
+    opacityEditorEl.inert = locked;
+    opacityEditorEl.classList.toggle('tf--locked', locked);
+    opacityLockNoteEl.hidden = !locked;
+}
 
 
 // Study display: shared by the test volume and real DICOM data
@@ -639,12 +671,12 @@ function rebuildOpacityEditor(): void {
 }
 
 // Series Picker Logic
-const seriesCardEl = document.getElementById('series-card')!;
+const seriesFieldsEl = document.getElementById('series-fields')!;
 const petSeriesSelect = document.getElementById('pet-series') as HTMLSelectElement;
 const ctSeriesSelect = document.getElementById('ct-series') as HTMLSelectElement;
 const seriesStatusEl = document.getElementById('series-status') as HTMLParagraphElement;
 const seriesPicker = createSeriesPickerControl(
-    seriesCardEl,
+    seriesFieldsEl,
     petSeriesSelect,
     ctSeriesSelect,
     seriesStatusEl,
@@ -697,13 +729,67 @@ function describeStudy(study: VolumeStudy): string {
     const [lo, hi] = pet.range;
     const lines = [
         `PET ${pet.geometry.dimensions.join(' × ')} · ${pet.geometry.spacing.map((s) => s.toFixed(2)).join(' × ')} mm`,
-        `${lo.toFixed(2)} → ${hi.toFixed(2)} ${pet.units}`,
+        `${lo.toFixed(2)} to ${hi.toFixed(2)} ${pet.units}`,
     ];
     if (study.ct) lines.push(`CT ${study.ct.geometry.dimensions.join(' × ')} (${study.ct.units})`);
     if (study.source.format === 'dicom') lines.push(`${study.source.files.length} files`);
     else lines.push(`Source: ${study.source.format}`);
-    return lines.join(' · ');
+    return lines.join('\n');
 }
+
+/** The one-line state shown on each folded card, and the 3D view's corner label. */
+function updateSummaries(): void {
+    const study = renderer.getStudy();
+    if (!study) return;
+    const ct = hasCT(study);
+    const showPet = showPetCheckbox.checked;
+    const showCt = ct && showCtCheckbox.checked;
+    const mode = renderer.getRenderMode();
+    const [lo, hi] = renderer.getPetDisplayRange();
+    const petRange = `${trimNumber(lo, 1)}–${trimNumber(hi, 1)} ${study.pet.units}`;
+    const ctWindow = `W ${trimNumber(ctWindowLevel.getWindow())} / L ${trimNumber(ctWindowLevel.getLevel())} HU`;
+
+    const source = ct ? 'CT loaded' : study.source.format === 'test' ? 'test' : 'no CT';
+    leftPanel.setValue('study', `PET ${study.pet.geometry.dimensions.join('×')} · ${source}`);
+
+    const view = [mode as string];
+    if (RENDER_MODES[mode].shaded) view.push(shadingCheckbox.checked ? 'shaded' : 'unshaded');
+    if (orthoCheckbox.checked) view.push('orthographic');
+    leftPanel.setValue('view', view.join(' · '));
+    leftPanel.setValue('lighting', lightingQuality.describe());
+
+    const channels = showPet && showCt ? formatFusionLabel(fusionBlend.getAlpha()) : showPet ? 'PET only' : showCt ? 'CT only' : 'Hidden';
+    leftPanel.setValue('channels', channels);
+    leftPanel.setValue('pet-tf', `${colorMapSelect.value} · ${trimNumber(lo, 1)}–${trimNumber(hi, 1)}`);
+    leftPanel.setValue('ct-tf', ct ? `${ctColorMapSelect.value} · ${ctWindow}` : 'No CT loaded');
+    leftPanel.setValue('threshold', suvThreshold.describe());
+    leftPanel.setValue('gradient', gradientOpacity.describe());
+    leftPanel.setValue('slab', slabLabel(slabSettings) || 'Off');
+
+    toolPane.setValue('clip', `${renderer.getClipAxis() ?? 'Tilted'} · ${clipFlipCheckbox.checked ? 'flipped' : 'not flipped'}`);
+    toolPane.setValue('crop', cropHandlesCheckbox.checked ? 'Handles shown' : 'Handles hidden');
+    const surfaces = renderer.getIsosurfaces().list().length;
+    toolPane.setValue('isosurface', surfaces === 1 ? '1 surface' : `${surfaces || 'No'} surfaces`);
+
+    const shown = [showPet && 'PET', showCt && 'CT'].filter(Boolean).join('/') || 'hidden';
+    byId('label-3d').textContent = ['3D', shown, mode, showPet ? petRange : showCt ? ctWindow : ''].filter(Boolean).join(' · ');
+}
+
+let summariesQueued = false;
+function scheduleSummaries(): void {
+    if (summariesQueued) return;
+    summariesQueued = true;
+    requestAnimationFrame(() => {
+        summariesQueued = false;
+        updateSummaries();
+    });
+}
+// Every control lives in one of the two panels, so any use of one refreshes the headers.
+for (const panel of [leftPanelEl, toolPaneEl]) {
+    for (const type of ['input', 'change', 'click']) panel.addEventListener(type, scheduleSummaries);
+}
+// Surfaces are added when their mesh is ready, some time after the click.
+new MutationObserver(scheduleSummaries).observe(byId('iso-list'), { childList: true });
 
 function showStudy(study: VolumeStudy): void {
     exitPetMipCine();
@@ -716,10 +802,10 @@ function showStudy(study: VolumeStudy): void {
     renderer.setPetColorPoints(colorMapEditor.buildPoints(renderer.getPetDisplayRange()), false);
 
     const ctAvailable = hasCT(study);
-    ctColorMapSelect.disabled = !ctAvailable;
-    ctWlCardEl.hidden = !ctAvailable;
-    ctCmapCardEl.hidden = !ctAvailable;
-    ctWindowLevel.setEnabled(ctAvailable);
+    byId('ct-tf-fields').hidden = !ctAvailable;
+    byId('ct-tf-empty').hidden = ctAvailable;
+    byId('channels-note').hidden = ctAvailable;
+    document.querySelectorAll('[data-pet-unit]').forEach((el) => { el.textContent = study.pet.units; });
     gradientOpacity.setCtAvailable(ctAvailable);
     if (ctAvailable) {
         renderer.setCtColorMap(ctColorMapSelect.value);
@@ -743,7 +829,6 @@ function showStudy(study: VolumeStudy): void {
     ctOpacityEditor?.dispose();
     ctOpacityEditor = undefined;
     if (hasCT(study)) {
-        ctOpacityCardEl.hidden = false;
         const [ctLo, ctHi] = study.ct.range;
         const span = ctHi - ctLo || 1;
         const center = Math.min(0.85, Math.max(0.15, (300 - ctLo) / span));
@@ -756,8 +841,14 @@ function showStudy(study: VolumeStudy): void {
             () => renderer.render(),
             ctGaussian
         );
-    } else {
-        ctOpacityCardEl.hidden = true;
+        // Keep a window/level the user picked before, together with the opacity that goes with it.
+        const [w, l] = [ctWindowLevel.getWindow(), ctWindowLevel.getLevel()];
+        if (w !== CT_WL_PRESETS[0].window || l !== CT_WL_PRESETS[0].level) {
+            renderer.setCtWindowLevel(w, l, false);
+            ctOpacityEditor.showCurve(buildCtWindowOpacity(w, l));
+            // setCtWindowLevel also puts back the preset's own colours.
+            applyCtColorMap(false);
+        }
     }
 
     mpr.setStudy(study);
@@ -766,7 +857,8 @@ function showStudy(study: VolumeStudy): void {
     suvThreshold.setChannel(study.pet);
     const activeCutoff = suvThreshold.getCutoff();
     mpr.setPetThreshold(activeCutoff);
-    if (activeCutoff !== null) renderer.setPetThreshold(activeCutoff, false);
+    renderer.setPetThreshold(activeCutoff, false);
+    syncOpacityLock();
 
     infoEl.textContent = describeStudy(study);
     hoverProbe.clear();
@@ -775,8 +867,298 @@ function showStudy(study: VolumeStudy): void {
     plotOverLine.setStudy(study);
     voiTool.setStudy(study);
     updateScalarBar();
+    updateSummaries();
+    // The alignment warning must be seen.
+    if (seriesPicker.hasFrameMismatch()) leftPanel.setOpen('study', true);
     renderer.render();
 }
+
+
+// Scene state: everything about how the study is shown, saved to and restored from a .json file.
+// (File format and validation: state/serialization.ts.)
+function captureSceneState(study: VolumeStudy): SceneState {
+    const turntable = renderer.getTurntable();
+    const quality = renderer.getQuality();
+    const ct = hasCT(study);
+    return {
+        study: studyFingerprint(study),
+        camera: renderer.getCameraState(),
+        view: {
+            renderMode: renderer.getRenderMode(),
+            shading: shadingCheckbox.checked,
+            airThreshold: renderer.getAirThreshold(),
+            cineSpeed: turntable.speed,
+            cineDirection: turntable.direction,
+        },
+        lighting: renderer.getLighting(),
+        quality,
+        layout: { layout: stageLayout.getLayout(), slicePoint: mpr.getSlicePoint() },
+        slab: slabSettings,
+        channels: {
+            showPet: showPetCheckbox.checked,
+            ...(ct && { showCt: showCtCheckbox.checked }),
+            petBlend: fusionBlend.getAlpha(),
+        },
+        pet: {
+            fullRange: suvPresetChips.value === SUV_RANGE_PRESETS[0].name,
+            range: suvRange.getDisplayRange(),
+            colorMap: colorMapEditor.getState(),
+            opacity: opacityEditor?.getGaussians() ?? [],
+            flatOpacity: opacityEditor?.isFlat() ?? false,
+        },
+        ...(ct && {
+            ct: {
+                colorMap: ctColorMapSelect.value,
+                colorEditor: ctColorMapEditor.getState(),
+                window: ctWindowLevel.getWindow(),
+                level: ctWindowLevel.getLevel(),
+                opacity: ctOpacityEditor?.getGaussians() ?? null,
+                opacityRange: study.ct.range,
+            },
+        }),
+        threshold: {
+            enabled: suvThreshold.isEnabled(),
+            mode: thresholdModeChoice.value ?? 'absolute',
+            value: sliderFields.get('threshold-value')!.value,
+        },
+        gradientOpacity: gradientOpacity.getState(),
+        clip: renderer.getClipState(),
+        crop: renderer.getCropState(),
+        overlays: {
+            legend: showLegendCheckbox.checked,
+            orientationCube: showOrientationCheckbox.checked,
+            hoverProbe: showProbeCheckbox.checked,
+            crosshairs: showCrosshairsCheckbox.checked,
+        },
+        measurements: {
+            distances: distanceRuler.getMeasurements(),
+            angles: angleTool.getMeasurements(),
+            vois: voiTool.getMeasurements(),
+            profile: plotOverLine.getLine(),
+        },
+        isosurfaces: renderer.getIsosurfaces().list().map(({ channel, value, color, opacity, representation, visible }) => ({
+            channel, value, color, opacity, representation, visible,
+        })),
+    };
+}
+
+/**
+ * Put a saved state onto the open study by driving the existing controls, so every panel stays in
+ * sync. Anything the file leaves out stays as it is. Returns what could not be applied.
+ */
+function applySceneState(state: PartialSceneState, study: VolumeStudy): string[] {
+    const warnings: string[] = [];
+    const ct = hasCT(study);
+    const check = (el: HTMLInputElement, on: boolean | undefined) => {
+        if (on !== undefined) setAndNotify(el, on);
+    };
+    const slide = (id: string, value: number | undefined) => {
+        if (value !== undefined) sliderFields.get(id)!.change(value);
+    };
+    const { camera, view, lighting, quality, layout, slab, channels, pet, threshold, gradientOpacity: gradient, clip, crop, overlays, measurements } = state;
+
+    if (state.study && !sameGrid(state.study, studyFingerprint(study))) {
+        warnings.push('This state was saved on a different scan, so the camera, slices, clip, crop and measurements may not line up.');
+    }
+    // SUV and Bq/ml numbers can't stand in for each other.
+    const sameUnits = !state.study?.petUnits || state.study.petUnits === study.pet.units;
+    if (!sameUnits) {
+        warnings.push(`PET range, threshold and surfaces were skipped: they were saved in ${state.study!.petUnits}, but this scan is in ${study.pet.units}.`);
+    }
+    if (state.ct && !ct) warnings.push('CT settings were skipped: this study has no CT.');
+
+    exitPetMipCine();
+    renderer.setTurntable({ playing: false });
+
+    // View
+    if (view?.renderMode) setAndNotify(renderModeSelect, view.renderMode);
+    check(shadingCheckbox, view?.shading);
+    if (view?.airThreshold !== undefined && sameUnits) {
+        renderer.setAirThreshold(view.airThreshold);
+        syncAirThresholdInput();
+    }
+    slide('cine-speed', view?.cineSpeed);
+    if (view?.cineDirection) setAndNotify(byId<HTMLSelectElement>('cine-direction'), String(view.cineDirection));
+
+    slide('light-ambient', lighting?.ambient);
+    slide('light-diffuse', lighting?.diffuse);
+    slide('light-specular', lighting?.specular);
+    slide('light-specular-power', lighting?.specularPower);
+    slide('sample-distance', quality?.sampleDistanceFactor);
+    check(byId('ray-jitter'), quality?.jittering);
+    check(byId('auto-adjust'), quality?.autoAdjust);
+
+    // Channels and transfer functions
+    check(showPetCheckbox, channels?.showPet);
+    if (ct) check(showCtCheckbox, channels?.showCt);
+    if (channels?.petBlend !== undefined) fusionBlend.setAlpha(channels.petBlend);
+
+    if (sameUnits && pet?.fullRange) {
+        suvPresetChips.choose(SUV_RANGE_PRESETS[0].name);
+    } else if (sameUnits && pet?.range) {
+        [suvMinInput.value, suvMaxInput.value] = pet.range.map(String);
+        suvMaxInput.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    if (pet?.colorMap) {
+        const known = COLOR_MAPS.some((c) => c.name === pet.colorMap!.presetName);
+        const presetName = known ? pet.colorMap.presetName : colorMapSelect.value;
+        colorMapSelect.value = presetName;
+        colorMapEditor.setState({ ...pet.colorMap, presetName });
+    }
+    if (pet?.opacity) opacityEditor?.setGaussians(pet.opacity);
+    if (pet?.flatOpacity !== undefined) opacityEditor?.setFlat(pet.flatOpacity);
+
+    if (ct && state.ct) {
+        const saved = state.ct;
+        if (saved.colorMap !== undefined) {
+            const preset = CT_COLOR_MAPS.find((c) => c.name === saved.colorMap);
+            if (preset) {
+                ctColorMapSelect.value = preset.name;
+                // Files from before the CT colour editor only name the map.
+                ctColorMapEditor.setState({ presetName: preset.name, stops: preset.stops, invert: false, logScale: false });
+            } else warnings.push(`CT colour map "${saved.colorMap}" doesn't exist in this version.`);
+        }
+        if (saved.colorEditor) ctColorMapEditor.setState({ ...saved.colorEditor, presetName: ctColorMapSelect.value });
+        // Setting window/level also brings its own opacity curve; an edited curve then goes on top.
+        ctWindowLevel.setWindowLevel(saved.window ?? ctWindowLevel.getWindow(), saved.level ?? ctWindowLevel.getLevel());
+        if (saved.opacity) {
+            ctOpacityEditor?.setGaussians(remapGaussians(saved.opacity, saved.opacityRange ?? study.ct.range, study.ct.range));
+        }
+    }
+
+    if (sameUnits || threshold?.mode === 'relative') {
+        if (threshold?.mode) thresholdModeChoice.choose(threshold.mode);
+        slide('threshold-value', threshold?.value);
+        check(thresholdEnabledCheckbox, threshold?.enabled);
+    }
+
+    // Max first: each slider pushes the other one along when they would cross.
+    slide('grad-op-max', gradient?.maxGradPct);
+    slide('grad-op-min', gradient?.minGradPct);
+    if (gradient?.minOpacity !== undefined) slide('grad-op-min-alpha', gradient.minOpacity * 100);
+    if (gradient?.target) setAndNotify(gradOpTarget, gradient.target);
+    check(gradOpEnabled, gradient?.enabled);
+
+    // Slices
+    if (layout?.layout) stageLayout.setLayout(layout.layout);
+    if (layout?.slicePoint) mpr.goTo(layout.slicePoint);
+    slide('slab-thickness', slab?.thickness);
+    if (slab?.mode) slabModeChoice.choose(slab.mode);
+
+    // Tools
+    if (clip) {
+        renderer.setClipPlane(clip);
+        check(clipFlipCheckbox, clip.flipped);
+        check(clipHandlesCheckbox, clip.showHandle);
+        if (clip.enabled !== undefined) setPaneTool('clip', clip.enabled);
+    }
+    if (crop) {
+        const fits = !crop.corners || renderer.setCropCorners(crop.corners);
+        if (!fits && crop.enabled) warnings.push('The crop box was skipped: it lies outside this scan.');
+        check(cropHandlesCheckbox, crop.showHandles);
+        if (crop.enabled !== undefined) setPaneTool('crop', crop.enabled && fits);
+    }
+    if (measurements?.distances) distanceRuler.setMeasurements(measurements.distances);
+    if (measurements?.angles) angleTool.setMeasurements(measurements.angles);
+    if (measurements?.vois) voiTool.setMeasurements(measurements.vois);
+    if (measurements?.profile !== undefined) plotOverLine.setLine(measurements.profile);
+
+    check(showLegendCheckbox, overlays?.legend);
+    check(showOrientationCheckbox, overlays?.orientationCube);
+    check(showProbeCheckbox, overlays?.hoverProbe);
+    check(showCrosshairsCheckbox, overlays?.crosshairs);
+
+    // Last: the projection modes above switch orthographic on by themselves.
+    if (camera && !renderer.setCameraState(camera)) warnings.push('The camera was skipped: its position is not usable.');
+    orthoCheckbox.checked = renderer.getParallelProjection();
+    return warnings;
+}
+
+/** Rebuild the saved surfaces one by one; resolves to what could not be built. */
+async function applyIsosurfaces(surfaces: SavedIsosurface[], study: VolumeStudy, sameUnits: boolean): Promise<string[]> {
+    const tool = renderer.getIsosurfaces();
+    const warnings: string[] = [];
+    tool.clear();
+    for (const { channel, value, ...style } of surfaces) {
+        if (channel === 'PET' && !sameUnits) continue; // already reported
+        const data = tool.getChannel(channel);
+        const inRange = data && value > data.range[0] && value < data.range[1];
+        const surface = inRange ? await tool.add(channel, value) : null;
+        if (renderer.getStudy() !== study) return warnings; // another study was opened meanwhile
+        if (surface) tool.update(surface.id, style);
+        else warnings.push(`No ${channel} surface at ${trimNumber(value)}: ${data ? 'the value is outside this scan' : 'this study has no CT'}.`);
+    }
+    isosurfacePanel.refresh();
+    setPaneTool('isosurface', tool.list().length > 0);
+    return warnings;
+}
+
+const importStateButton = byId<HTMLButtonElement>('import-state');
+const exportStateButton = byId<HTMLButtonElement>('export-state');
+const stateInput = byId<HTMLInputElement>('state-input');
+const noticeEl = byId('state-notice');
+let noticeTimer = 0;
+
+/** A small message in the corner. It goes away by itself unless there is something to read. */
+function showNotice(message: string, details: string[] = []): void {
+    clearTimeout(noticeTimer);
+    const text = byId('state-notice-text');
+    text.textContent = message;
+    if (details.length > 0) {
+        const list = document.createElement('ul');
+        for (const detail of details) {
+            const item = document.createElement('li');
+            item.textContent = detail;
+            list.append(item);
+        }
+        text.append(list);
+    }
+    noticeEl.hidden = false;
+    if (details.length === 0) noticeTimer = window.setTimeout(() => (noticeEl.hidden = true), 5000);
+}
+byId('state-notice-close').onclick = () => (noticeEl.hidden = true);
+
+exportStateButton.onclick = () => {
+    const study = renderer.getStudy();
+    if (!study) return;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const url = URL.createObjectURL(new Blob([serializeSceneState(captureSceneState(study), now)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `volrad-state-${stamp}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showNotice(`Saved as ${link.download}`);
+};
+
+importStateButton.onclick = () => stateInput.click();
+
+stateInput.onchange = async () => {
+    const file = stateInput.files?.[0];
+    stateInput.value = ''; // allow re-selecting the same file
+    if (!file) return;
+    importStateButton.disabled = true;
+    try {
+        const { state, warnings } = parseSceneState(await file.text());
+        const study = renderer.getStudy();
+        if (!study) throw new Error('Open a study first.');
+        renderer.batch(() => warnings.push(...applySceneState(state, study)));
+        updateSummaries();
+        if (state.isosurfaces) {
+            const sameUnits = !state.study?.petUnits || state.study.petUnits === study.pet.units;
+            warnings.push(...(await applyIsosurfaces(state.isosurfaces, study, sameUnits)));
+            updateSummaries();
+        }
+        showNotice(warnings.length > 0 ? `Restored ${file.name}, except:` : `Restored ${file.name}`, warnings);
+    } catch (err) {
+        console.error('State import failed:', err);
+        showNotice(`Could not import ${file.name}`, [err instanceof Error ? err.message : String(err)]);
+    } finally {
+        importStateButton.disabled = false;
+    }
+};
 
 
 // Test data button
@@ -835,6 +1217,7 @@ dicomInput.onchange = async () => {
     loadTestButton.disabled = true;
     const previousInfo = infoEl.textContent;
     infoEl.textContent = `Loading ${files.length} files…`;
+    leftPanel.setValue('study', infoEl.textContent);
 
     try {
         const t0 = performance.now();
@@ -848,6 +1231,7 @@ dicomInput.onchange = async () => {
         const msg = err instanceof Error ? err.message : String(err);
         console.error('DICOM load failed:', err);
         infoEl.textContent = previousInfo;
+        updateSummaries();
         alert(`Could not load DICOM folder:\n${msg}`);
     } finally {
         loadDicomButton.disabled = false;

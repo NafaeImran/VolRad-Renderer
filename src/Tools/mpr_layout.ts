@@ -1,36 +1,32 @@
+import { icon, type Choice } from '../ui/controls';
+
 export type StageLayout = '3d' | 'quad';
 export type PaneName = '3d' | 'axial' | 'coronal' | 'sagittal';
-
-export const STAGE_LAYOUTS: { value: StageLayout; label: string }[] = [
-    { value: '3d', label: '3D only' },
-    { value: 'quad', label: '2×2 MPR + 3D' },
-];
 
 export interface MprLayoutControl {
     getLayout(): StageLayout;
     setLayout(layout: StageLayout): void;
-    /** Show one pane alone (null = back to the grid). */
-    setExpanded(pane: PaneName | null): void;
+    /** Go back to the grid if one pane is expanded; false if none was. */
+    collapse(): boolean;
 }
 
-//wire up the layout dropdown, per-pane expand buttons, double-click to expand and Esc to collapse
+//wire up the layout buttons, per-pane expand buttons and double-click to expand
 export function createMprLayoutControl(
     grid: HTMLElement,
-    layoutSelect: HTMLSelectElement,
+    layoutChoice: Choice<StageLayout>,
+    onLayoutChange: (layout: StageLayout) => void,
     initialLayout: StageLayout = '3d'
 ): MprLayoutControl {
     const panes = Array.from(grid.querySelectorAll<HTMLElement>('[data-pane]'));
     let layout = initialLayout;
     let expanded: PaneName | null = null;
 
-    layoutSelect.innerHTML = '';
-    for (const l of STAGE_LAYOUTS) layoutSelect.add(new Option(l.label, l.value));
-
     const apply = () => {
         // In "3D only" nothing else can be expanded.
         if (layout === '3d') expanded = null;
         const single = layout === '3d' || expanded !== null;
         grid.dataset.layout = single ? 'single' : 'quad';
+        grid.dataset.stage = layout;
 
         for (const pane of panes) {
             const name = pane.dataset.pane as PaneName;
@@ -39,12 +35,13 @@ export function createMprLayoutControl(
             if (btn) {
                 btn.hidden = layout === '3d';
                 const isExpanded = expanded === name;
-                btn.textContent = isExpanded ? '⤡' : '⤢';
-                btn.title = isExpanded ? 'Back to grid (Esc)' : 'Expand';
-                btn.setAttribute('aria-pressed', String(isExpanded));
+                const action = isExpanded ? 'Back to grid (Esc)' : `Expand ${name === '3d' ? '3D' : name} view`;
+                btn.replaceChildren(icon(isExpanded ? 'collapse' : 'expand'));
+                btn.title = action;
+                btn.setAttribute('aria-label', action);
             }
         }
-        layoutSelect.value = layout;
+        layoutChoice.value = layout;
     };
 
     const toggle = (name: PaneName) => {
@@ -59,31 +56,24 @@ export function createMprLayoutControl(
         pane.querySelector<HTMLElement>('.pane__head')?.addEventListener('dblclick', () => toggle(name));
     }
 
-    layoutSelect.addEventListener('change', () => {
-        layout = layoutSelect.value as StageLayout;
+    const setLayout = (next: StageLayout) => {
+        layout = next;
         expanded = null;
         apply();
-    });
-
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && expanded !== null) {
-            expanded = null;
-            apply();
-        }
-    });
+        onLayoutChange(layout);
+    };
+    layoutChoice.onChange(setLayout);
 
     apply();
 
     return {
         getLayout: () => layout,
-        setLayout(next: StageLayout) {
-            layout = next;
+        setLayout,
+        collapse() {
+            if (expanded === null) return false;
             expanded = null;
             apply();
-        },
-        setExpanded(pane: PaneName | null) {
-            expanded = pane;
-            apply();
+            return true;
         },
     };
 }

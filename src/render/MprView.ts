@@ -119,6 +119,7 @@ class SliceView {
     private crosshairsEnabled = false;
     private crosshairDrawQueued = false;
     private clickCallback?: (world: Vec3) => void;
+    private sliceChangeCallback?: () => void;
 
     constructor(
         orientation: MprOrientation,
@@ -159,12 +160,20 @@ class SliceView {
 
         this.base.getActiveCamera().setParallelProjection(true);
 
-        // Left drag pans, right drag (or Shift + left drag) zooms. The wheel scrolls slices (handled below).
+        // Like the 3D view: middle drag pans, the wheel zooms. With no tool active the left button pans too,
+        // and right drag (or Shift + left drag) zooms. Shift + wheel scrolls slices (handled below).
         const style = vtkInteractorStyleManipulator.newInstance();
         style.addMouseManipulator(vtkMouseCameraTrackballPanManipulator.newInstance({ button: 1 }));
         style.addMouseManipulator(vtkMouseCameraTrackballPanManipulator.newInstance({ button: 2 }));
         style.addMouseManipulator(vtkMouseCameraTrackballZoomManipulator.newInstance({ button: 3 }));
         style.addMouseManipulator(vtkMouseCameraTrackballZoomManipulator.newInstance({ button: 1, shift: true }));
+        style.addMouseManipulator(vtkMouseCameraTrackballZoomManipulator.newInstance({ button: 3, alt: true }));
+        for (const control of [false, true]) {
+            // Pinching a trackpad arrives as Ctrl + wheel.
+            style.addMouseManipulator(
+                vtkMouseCameraTrackballZoomManipulator.newInstance({ dragEnabled: false, scrollEnabled: true, control })
+            );
+        }
         this.grw.getInteractor().setInteractorStyle(style);
 
         this.plane.setNormal(...ORIENTATIONS[orientation].dop.map(Math.abs) as Vec3);
@@ -182,14 +191,17 @@ class SliceView {
         this.petSlice.getProperty().setRGBTransferFunction(0, petColor);
         this.petSlice.getProperty().setPiecewiseFunction(0, petOpacity);
 
-        // Mouse wheel = next/previous slice. Captured on the pane so vtk's own wheel zoom never sees it.
+        // Shift + wheel, or the wheel over the slice bar = next/previous slice. Captured on the pane so
+        // vtk's wheel zoom never sees it.
         pane.addEventListener(
             'wheel',
             (e) => {
-                if (!this.hasStudy) return;
+                const overSliceBar = (e.target as HTMLElement).closest('.pane__foot') !== null;
+                if (!this.hasStudy || !(e.shiftKey || overSliceBar)) return;
                 e.preventDefault();
                 e.stopPropagation();
-                this.setIndex(this.index + (e.deltaY > 0 ? -1 : 1));
+                // Browsers may report Shift + wheel as a horizontal scroll.
+                this.setIndex(this.index + ((e.deltaY || e.deltaX) > 0 ? -1 : 1));
             },
             { capture: true, passive: false }
         );
@@ -325,6 +337,7 @@ class SliceView {
         this.readout.textContent =
             `${this.index + 1} / ${this.count} · ${this.cfg.axisName} ${pos.toFixed(1)} mm`;
         for (const cb of this.viewChangeCallbacks) cb();
+        this.sliceChangeCallback?.();
         this.requestRender();
     }
 
@@ -391,10 +404,20 @@ class SliceView {
         this.clickCallback = cb;
     }
 
+    onSliceChange(cb: () => void): void {
+        this.sliceChangeCallback = cb;
+    }
+
     navigateToWorldPos(pos: Vec3): void {
         const axis = this.cfg.axis;
         const idx = Math.round((pos[axis] - this.bounds[2 * axis]) / this.step);
         this.setIndex(idx);
+    }
+
+    /** Position of the slice along its own axis (0 = x, 1 = y, 2 = z). */
+    getSlicePosition(): { axis: number; mm: number } {
+        const axis = this.cfg.axis;
+        return { axis, mm: this.bounds[2 * axis] + this.index * this.step };
     }
 
     toRulerViewport(): RulerViewport {
@@ -563,7 +586,6 @@ export class MprViews {
     private petDisplayRange?: [number, number];
     private petThreshold: number | null = null;
     private fusion: MprFusionState = { alpha: 0.5, petVisible: true, ctVisible: true };
-    private cursorWorldPos: Vec3 | null = null;
     private crosshairsEnabled = false;
     private navigateCallback?: (world: Vec3) => void;
 
@@ -590,13 +612,10 @@ export class MprViews {
         for (const v of this.views) {
             v.setClickCallback((world) => {
                 if (!this.crosshairsEnabled) return;
-                this.cursorWorldPos = world;
-                for (const view of this.views) {
-                    view.navigateToWorldPos(world);
-                    view.setCrosshairCursor(world);
-                }
+                this.goTo(world);
                 this.navigateCallback?.(world);
             });
+            v.onSliceChange(() => this.syncCrosshairs());
         }
 
         // Redraw whenever the shared colour maps change (colour map pickers, CT window/level).
@@ -606,8 +625,6 @@ export class MprViews {
 
     setStudy(study: VolumeStudy): void {
         this.study = study;
-        this.cursorWorldPos = null;
-        for (const v of this.views) v.setCrosshairCursor(null);
         this.ctImage?.delete();
         this.petImage?.delete();
         this.petImage = toImageData(study.pet);
@@ -651,6 +668,21 @@ export class MprViews {
         for (const v of this.views) v.requestRender();
     }
 
+    /** The point where the three slices meet. */
+    getSlicePoint(): Vec3 {
+        const point: Vec3 = [0, 0, 0];
+        for (const v of this.views) {
+            const { axis, mm } = v.getSlicePosition();
+            point[axis] = mm;
+        }
+        return point;
+    }
+
+    /** Move all three slices to go through a point. */
+    goTo(point: Vec3): void {
+        for (const v of this.views) v.navigateToWorldPos(point);
+    }
+
     onHover(cb: (world: Vec3 | null) => void): void {
         for (const v of this.views) v.setHoverCallback(cb);
     }
@@ -662,7 +694,14 @@ export class MprViews {
     setCrosshairsEnabled(enabled: boolean): void {
         this.crosshairsEnabled = enabled;
         for (const v of this.views) v.setCrosshairsEnabled(enabled);
-        if (!enabled) this.cursorWorldPos = null;
+        this.syncCrosshairs();
+    }
+
+    /** The lines in each view mark where the other two slices are, however those were moved. */
+    private syncCrosshairs(): void {
+        if (!this.crosshairsEnabled) return;
+        const point = this.getSlicePoint();
+        for (const v of this.views) v.setCrosshairCursor(point);
     }
 
     getRulerViewports(): RulerViewport[] {
