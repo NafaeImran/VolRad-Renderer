@@ -248,11 +248,13 @@ const showCtCheckbox = document.getElementById('show-ct') as HTMLInputElement;
 showPetCheckbox.onchange = () => {
     renderer.setPetVisible(showPetCheckbox.checked);
     mpr.setFusion({ petVisible: showPetCheckbox.checked });
+    syncBlendEnabled();
     updateScalarBar();
 };
 showCtCheckbox.onchange = () => {
     renderer.setCtVisible(showCtCheckbox.checked);
     mpr.setFusion({ ctVisible: showCtCheckbox.checked });
+    syncBlendEnabled();
     updateScalarBar();
 };
 
@@ -268,6 +270,11 @@ const fusionBlend = createFusionBlendControl(
     },
     renderer.getFusionAlpha()
 );
+
+/** A channel shown alone is always at full strength, so there is only something to blend with both on. */
+function syncBlendEnabled(): void {
+    fusionBlend.setEnabled(showPetCheckbox.checked && showCtCheckbox.checked);
+}
 
 
 // CT Window / Level Logic
@@ -1017,7 +1024,7 @@ function showStudy(study: VolumeStudy): void {
     showPetCheckbox.checked = true;
     showCtCheckbox.checked = ctAvailable;
     showCtCheckbox.disabled = !ctAvailable;
-    fusionBlend.setEnabled(ctAvailable);
+    syncBlendEnabled();
     renderer.setPetVisible(true, false);
     renderer.setCtVisible(ctAvailable, false);
     renderer.setFusionAlpha(fusionBlend.getAlpha(), false);

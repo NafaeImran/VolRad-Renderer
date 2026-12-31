@@ -748,7 +748,7 @@ export class MprViews {
         if (!this.study) return;
         const a = clampAlpha(this.fusion.alpha);
         const ctShown = this.ctImage !== undefined && this.fusion.ctVisible;
-        const ctOpacity = ctShown ? Math.min(1, 2 * (1 - a)) : 0;
+        const ctOpacity = ctShown ? (this.fusion.petVisible ? Math.min(1, 2 * (1 - a)) : 1) : 0;
         const petOpacity = this.fusion.petVisible ? (ctOpacity > 0 ? Math.min(1, 2 * a) : 1) : 0;
 
         const [lo, hi] = this.petDisplayRange ?? this.study.pet.range;
