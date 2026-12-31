@@ -45,6 +45,8 @@ export interface ClippingPlaneTool {
     /** The axis the plane's normal lies along, or null when it is tilted. */
     getAxis(): SnapAxis | null;
     reset(): void;
+    /** Where the line from `start` to `end` meets the cut face, or null if it isn't showing there. */
+    pickCutFace(start: Vec3, end: Vec3, sample: (world: Vec3) => { pet?: number; ct?: number }): Vec3 | null;
     isEnabled(): boolean;
     isFlipped(): boolean;
     areHandlesVisible(): boolean;
@@ -319,6 +321,24 @@ export function createClippingPlane(
             const length = Math.hypot(...n) || 1;
             const i = n.findIndex((c) => Math.abs(c) / length > 0.9999);
             return i < 0 ? null : (['X', 'Y', 'Z'] as const)[i];
+        },
+
+        pickCutFace(start, end, sample) {
+            if (!enabled || !sources || !cameraSeesCut()) return null;
+            const o = clipPlane.getOrigin();
+            const n = clipPlane.getNormal();
+            const dir = end.map((v, a) => v - start[a]);
+            const along = dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2];
+            if (Math.abs(along) < 1e-6) return null;
+            const t = ((o[0] - start[0]) * n[0] + (o[1] - start[1]) * n[1] + (o[2] - start[2]) * n[2]) / along;
+            if (t < 0 || t > 1) return null;
+            const world = start.map((v, a) => v + dir[a] * t) as Vec3;
+            const { pet, ct } = sample(world);
+            const opacity = Math.max(
+                pet === undefined ? 0 : petFaceOpacity.getValue(pet),
+                ct === undefined ? 0 : ctFaceOpacity.getValue(ct)
+            );
+            return opacity >= 0.5 ? world : null;
         },
 
         isEnabled: () => enabled,

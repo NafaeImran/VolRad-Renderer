@@ -14,7 +14,7 @@ import vtkMouseCameraTrackballZoomManipulator from '@kitware/vtk.js/Interaction/
 import { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 
 
-import { worldBounds, type Vec3, type VolumeStudy } from '../volume/VolumeStudy';
+import { sampleChannelAtWorld, worldBounds, type Vec3, type VolumeStudy } from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
 import { captureView } from './captureView';
 
@@ -39,6 +39,7 @@ import {
     type OrientationCube,
 } from '../Tools/orientation_cube';
 import { pickVolumeRay } from '../Tools/hover_probe';
+import { pickPeak, pickVisible, raySampleStep, type RayLayer } from '../Tools/ray_pick';
 import { createCroppingBox, type CroppingBoxTool } from '../Tools/cropping_box';
 import type { RulerViewport } from '../Tools/distance_ruler';
 import { createClippingPlane, type ClippingPlaneTool, type SnapAxis } from '../Tools/clipping_plane';
@@ -806,6 +807,23 @@ export class VolumeRenderer {
     }
 
     private worldToLocal(world: Vec3): [number, number] | null {
+        const p = this.project(world);
+        return p && p[2] >= 0 && p[2] <= 1 ? [p[0], p[1]] : null;
+    }
+
+    /** Like worldToLocal, but also for points outside the camera's clipping range. */
+    projectToLocal(world: Vec3): [number, number] | null {
+        const camera = this.grw.getRenderer().getActiveCamera();
+        const from = camera.getPosition();
+        const dir = camera.getDirectionOfProjection();
+        const depth = world.reduce((sum, v, a) => sum + (v - from[a]) * dir[a], 0);
+        if (depth <= 0 && !camera.getParallelProjection()) return null;
+        const p = this.project(world);
+        return p && [p[0], p[1]];
+    }
+
+    /** Container pixels, then depth from 0 (near) to 1 (far). */
+    private project(world: Vec3): Vec3 | null {
         const rect = this.container.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return null;
 
@@ -817,13 +835,59 @@ export class VolumeRenderer {
 
         const renderer = this.grw.getRenderer();
         const [dx, dy, dz] = apiRW.worldToDisplay(world[0], world[1], world[2], renderer);
-        if (dz < 0 || dz > 1) return null;
-
-        return [(dx / fbW) * rect.width, (1 - dy / fbH) * rect.height];
+        return [(dx / fbW) * rect.width, (1 - dy / fbH) * rect.height, dz];
     }
 
     private pickWorldAtClient(clientX: number, clientY: number): Vec3 | null {
-        if (!this.study) return null;
+        const ray = this.study && this.rayAtClient(clientX, clientY);
+        if (!this.study || !ray) return null;
+        return pickVolumeRay(this.study, ray.start, ray.end, this.petVisible, this.fused && this.ctVisible);
+    }
+
+    /**
+     * The point a click in the 3D view means: the cut face if it's showing there; in Composite, what
+     * is visible; in the projection modes, the highest PET (or CT, with PET hidden) on the line of sight.
+     */
+    pickShownAtClient(clientX: number, clientY: number): Vec3 | null {
+        const study = this.study;
+        const ray = this.rayAtClient(clientX, clientY);
+        if (!study || !ray) return null;
+
+        const cut = this.clippingPlane.pickCutFace(ray.start, ray.end, (w) => ({
+            pet: sampleChannelAtWorld(study.pet, w)?.value,
+            ct: study.ct && sampleChannelAtWorld(study.ct, w)?.value,
+        }));
+        if (cut) return cut;
+
+        const prop = this.volume.getProperty();
+        const planes = this.mapper.getClippingPlanes().map((p) => ({
+            origin: p.getOrigin() as Vec3,
+            normal: p.getNormal() as Vec3,
+        }));
+        const channels = this.fused ? (['ct', 'pet'] as const) : (['pet'] as const);
+        const shown = channels.filter((_, c) => prop.getComponentWeight(c) > 0);
+        if (this.renderMode !== 'Composite') {
+            const channel = shown.includes('pet') ? 'pet' : shown[0];
+            return channel ? pickPeak(study, ray, planes, channel) : null;
+        }
+
+        const step = raySampleStep(study);
+        const layers = shown.map((channel): RayLayer => {
+            const c = channels.findIndex((other) => other === channel);
+            const weight = prop.getComponentWeight(c);
+            const curve = prop.getScalarOpacity(c);
+            const steps = step / prop.getScalarOpacityUnitDistance(c);
+            return { channel, opacity: (value) => weight * (1 - (1 - curve.getValue(value)) ** steps) };
+        });
+        const surfaces = this.isosurfaces
+            .list()
+            .filter((s) => s.visible)
+            .map((s) => ({ channel: s.channel === 'PET' ? ('pet' as const) : ('ct' as const), value: s.value, opacity: s.opacity }));
+        return pickVisible(study, ray, planes, layers, surfaces);
+    }
+
+    /** The line of sight through a point on the page, from the near to the far clipping plane. */
+    private rayAtClient(clientX: number, clientY: number): { start: Vec3; end: Vec3 } | null {
         const rect = this.container.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return null;
 
@@ -835,9 +899,10 @@ export class VolumeRenderer {
         const y = (1 - (clientY - rect.top) / rect.height) * fbH;
         const renderer = this.grw.getRenderer();
 
-        const near = apiRW.displayToWorld(x, y, 0, renderer) as Vec3;
-        const far = apiRW.displayToWorld(x, y, 1, renderer) as Vec3;
-        return pickVolumeRay(this.study, near, far, this.petVisible, this.fused && this.ctVisible);
+        return {
+            start: apiRW.displayToWorld(x, y, 0, renderer) as Vec3,
+            end: apiRW.displayToWorld(x, y, 1, renderer) as Vec3,
+        };
     }
 
 
