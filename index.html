@@ -38,6 +38,17 @@
         </a>
         <div class="topbar__end">
           <button id="shortcuts-btn" class="btn btn--tonal btn--round" type="button" aria-label="Keyboard and mouse shortcuts" title="Keyboard and mouse shortcuts">?</button>
+          <button id="screenshot-btn" class="btn btn--tonal" type="button" title="Save the views as a picture (.png)">Screenshot</button>
+          <div id="screenshot-menu" class="menu screenshot-menu" role="group" aria-label="Screenshot options">
+            <div id="screenshot-views" class="segmented" role="group" aria-label="Views to capture"></div>
+            <p class="menu__title">Include</p>
+            <label class="menu__check"><input type="checkbox" id="screenshot-legend" checked /> Legend</label>
+            <label class="menu__check"><input type="checkbox" id="screenshot-labels" checked /> View names and slice positions</label>
+            <label class="menu__check"><input type="checkbox" id="screenshot-measurements" checked /> Measurements</label>
+            <p class="menu__title">Size: <span id="screenshot-size"></span></p>
+            <label class="menu__check"><input type="checkbox" id="screenshot-2x" /> 2× resolution</label>
+            <button id="screenshot-save" class="btn btn--solid" type="button">Save PNG</button>
+          </div>
           <button id="import-state" class="btn btn--tonal" type="button" title="Restore a saved view onto the open study (.json)">Import state</button>
           <button id="export-state" class="btn btn--tonal" type="button" title="Save the camera, colours, tools and measurements as a file (.json)">Export state</button>
           <input type="file" id="state-input" accept=".json,application/json" hidden />

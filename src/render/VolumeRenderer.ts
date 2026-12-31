@@ -16,6 +16,7 @@ import { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants
 
 import { worldBounds, type Vec3, type VolumeStudy } from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
+import { captureView } from './captureView';
 
 
 
@@ -854,6 +855,11 @@ export class VolumeRenderer {
     render(): void {
         if (this.rendersPaused) return;
         this.grw.getRenderWindow().render();
+    }
+
+    /** Picture of the 3D view without the HTML overlays, at `scale` × the screen's resolution. */
+    capture(scale = 1): Promise<HTMLImageElement> {
+        return captureView(this.grw, scale);
     }
 
     //apply a hard SUV cutoff mask to the PET opacity; null leaves the curve to the opacity editor

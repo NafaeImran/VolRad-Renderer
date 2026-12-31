@@ -14,6 +14,8 @@ import vtkMouseCameraTrackballZoomManipulator from '@kitware/vtk.js/Interaction/
 
 import { worldBounds, type VolumeGeometry, type VolumeStudy, type Vec3 } from '../volume/VolumeStudy';
 import { toImageData } from './toImageData';
+import { captureView } from './captureView';
+import type { SnapshotView } from '../Tools/snapshot';
 import { clampAlpha } from '../Tools/fusion_blend';
 import type { RulerViewport } from '../Tools/distance_ruler';
 import { CROSSHAIR_COLORS, dominantAxis } from '../Tools/crosshairs';
@@ -445,6 +447,17 @@ class SliceView {
         };
     }
 
+    toSnapshotView(): SnapshotView {
+        return {
+            pane: this.pane,
+            capture: (scale) => captureView(this.grw, scale),
+            drawCrosshairs: (ctx) => {
+                const { width, height } = this.container.getBoundingClientRect();
+                this.paintCrosshairs(ctx, width, height);
+            },
+        };
+    }
+
     private worldToScreen(world: Vec3): [number, number] | null {
         const rect = this.container.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return null;
@@ -495,7 +508,10 @@ class SliceView {
         if (!ctx) return;
         ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, w, h);
+        this.paintCrosshairs(ctx, w, h);
+    }
 
+    private paintCrosshairs(ctx: CanvasRenderingContext2D, w: number, h: number): void {
         if (!this.crosshairsEnabled || !this.cursorWorld || !this.hasStudy) return;
 
         const pos = this.worldToScreen(this.cursorWorld);
@@ -702,6 +718,10 @@ export class MprViews {
         if (!this.crosshairsEnabled) return;
         const point = this.getSlicePoint();
         for (const v of this.views) v.setCrosshairCursor(point);
+    }
+
+    getSnapshotViews(): SnapshotView[] {
+        return this.views.map((v) => v.toSnapshotView());
     }
 
     getRulerViewports(): RulerViewport[] {
