@@ -5,11 +5,11 @@ Line numbers refer to the `rotating-pet-mip` branch at `d5c590d`.
 
 | # | Bug | Where it comes from | Status |
 |---|---|---|---|
-| 1 | Thick slab is too thin at some thicknesses | PR #58 | Open, fix tested |
-| 2 | PET MIP cine is grey and washed out on PET/CT | PR #59 | Open |
-| 3 | Hottest organ disappears in cine after toggling SUV Threshold | PR #59 | Open |
-| 4 | Axial PET is black outside the CT's coverage | Already on `main` | Open |
-| 5 | TypeScript errors the build doesn't catch | Already on `main` | Open |
+| 1 | Thick slab is too thin at some thicknesses | PR #58 | Fixed (`SLAB_SHADER_FIX` `<=`) |
+| 2 | PET MIP cine is grey and washed out on PET/CT | PR #59 | Fixed (`computeFusionWeights`) |
+| 3 | Hottest organ disappears in cine after toggling SUV Threshold | PR #59 | Fixed (`opacityEditor.setLocked`) |
+| 4 | Axial PET is black outside the CT's coverage | Already on `main` | Fixed (`resetCameraClippingRange(this.bounds)`) |
+| 5 | TypeScript errors the build doesn't catch | Already on `main` | Fixed (`makeColorMap` stops) |
 
 No bugs were found in PR #55 (plot over line), #56 (angle tool) or #57 (lighting and quality).
 

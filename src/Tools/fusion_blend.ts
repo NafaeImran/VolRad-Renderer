@@ -17,15 +17,19 @@ export function clampAlpha(alpha: number): number {
 }
 
 //compute ct and pet weights from blend ratio (0 = ct only, 0.5 = 50/50, 1 = pet only)
+//when only one channel is visible, give it full weight so hiding CT doesn't wash out PET
 export function computeFusionWeights(
     alpha: number,
     ctVisible: boolean,
     petVisible: boolean
 ): FusionWeights {
     const a = clampAlpha(alpha);
+    if (ctVisible && petVisible) {
+        return { ctWeight: 1 - a, petWeight: a };
+    }
     return {
-        ctWeight: ctVisible ? 1 - a : 0,
-        petWeight: petVisible ? a : 0,
+        ctWeight: ctVisible ? 1 : 0,
+        petWeight: petVisible ? 1 : 0,
     };
 }
 

@@ -86,6 +86,13 @@ const SLAB_SHADER_FIX = {
             replaceFirst: false,
             replaceAll: false,
         },
+        {
+            shaderType: 'Fragment',
+            originalValue: 'while (distTraveled < slabThickness * 0.5)',
+            replacementValue: 'while (distTraveled <= slabThickness * 0.5)',
+            replaceFirst: false,
+            replaceAll: false,
+        },
     ],
 };
 
@@ -333,7 +340,8 @@ class SliceView {
         p[axis] += shift;
         camera.setFocalPoint(...fp);
         camera.setPosition(...p);
-        this.base.resetCameraClippingRange();
+        // use combined PET+CT bounds so axial PET slices outside CT coverage aren't clipped
+        this.base.resetCameraClippingRange(this.bounds);
 
         this.slider.value = String(this.index);
         this.readout.textContent =
@@ -371,7 +379,7 @@ class SliceView {
         const aspect = cw > 0 && ch > 0 ? cw / ch : 1;
         camera.setParallelScale(1.05 * Math.max(height / 2, width / (2 * aspect)));
 
-        this.base.resetCameraClippingRange();
+        this.base.resetCameraClippingRange(this.bounds);
         this.needsFit = false;
         this.requestRender();
     }
@@ -749,7 +757,7 @@ export class MprViews {
         if (!this.study) return;
         const a = clampAlpha(this.fusion.alpha);
         const ctShown = this.ctImage !== undefined && this.fusion.ctVisible;
-        const ctOpacity = ctShown ? Math.min(1, 2 * (1 - a)) : 0;
+        const ctOpacity = ctShown ? (this.fusion.petVisible ? Math.min(1, 2 * (1 - a)) : 1) : 0;
         const petOpacity = this.fusion.petVisible ? (ctOpacity > 0 ? Math.min(1, 2 * a) : 1) : 0;
 
         const [lo, hi] = this.petDisplayRange ?? this.study.pet.range;
