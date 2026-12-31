@@ -604,6 +604,7 @@ export class MprViews {
     private fusion: MprFusionState = { alpha: 0.5, petVisible: true, ctVisible: true };
     private crosshairsEnabled = false;
     private navigateCallback?: (world: Vec3) => void;
+    private slicePointCallback?: () => void;
 
     constructor(
         panes: Record<MprOrientation, MprPaneElements>,
@@ -631,7 +632,10 @@ export class MprViews {
                 this.goTo(world);
                 this.navigateCallback?.(world);
             });
-            v.onSliceChange(() => this.syncCrosshairs());
+            v.onSliceChange(() => {
+                this.syncCrosshairs();
+                this.slicePointCallback?.();
+            });
         }
 
         // Redraw whenever the shared colour maps change (colour map pickers, CT window/level).
@@ -705,6 +709,11 @@ export class MprViews {
 
     onNavigate(cb: (world: Vec3) => void): void {
         this.navigateCallback = cb;
+    }
+
+    /** Called whenever a slice moves, however it was moved. */
+    onSlicePointChange(cb: () => void): void {
+        this.slicePointCallback = cb;
     }
 
     setCrosshairsEnabled(enabled: boolean): void {

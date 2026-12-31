@@ -47,6 +47,7 @@ import {
     type SceneState,
 } from './state/serialization';
 import { attachPopover, isPopoverOpen } from './ui/popover';
+import { createCrosshair3d } from './Tools/crosshair_3d';
 import { hasMeasurements, shownViews, snapshotName, snapshotSize, takeSnapshot, type SnapshotView } from './Tools/snapshot';
 
 
@@ -99,6 +100,7 @@ const stageLayout = createMprLayoutControl(
     (layout) => {
         leftPanel.setVisible('slab', layout === 'quad');
         byId('crosshairs-item').hidden = layout !== 'quad';
+        crosshair3d.update();
     }
 );
 
@@ -508,7 +510,23 @@ renderer.onClipChange(() => scheduleSummaries());
 
 // Crosshair Navigation Logic
 const showCrosshairsCheckbox = document.getElementById('show-crosshairs') as HTMLInputElement;
-showCrosshairsCheckbox.onchange = () => mpr.setCrosshairsEnabled(showCrosshairsCheckbox.checked);
+const crosshairs3dShown = () =>
+    showCrosshairsCheckbox.checked && stageLayout.getLayout() === 'quad' && renderer.getStudy() !== undefined;
+const crosshair3d = createCrosshair3d({
+    viewport: renderer.getRulerViewport(),
+    project: (world) => renderer.projectToLocal(world),
+    getPoint: () => (crosshairs3dShown() ? mpr.getSlicePoint() : null),
+    pick: (x, y) => (crosshairs3dShown() ? renderer.pickShownAtClient(x, y) : null),
+    onPick: (world) => {
+        mpr.goTo(world);
+        hoverProbe.update(renderer.getStudy(), world, '3d');
+    },
+});
+mpr.onSlicePointChange(() => crosshair3d.update());
+showCrosshairsCheckbox.onchange = () => {
+    mpr.setCrosshairsEnabled(showCrosshairsCheckbox.checked);
+    crosshair3d.update();
+};
 mpr.setCrosshairsEnabled(showCrosshairsCheckbox.checked);
 mpr.onNavigate((world) => hoverProbe.update(renderer.getStudy(), world, '2d'));
 
@@ -1381,6 +1399,7 @@ const screenshot2x = byId<HTMLInputElement>('screenshot-2x');
 const view3d: SnapshotView = {
     pane: document.querySelector<HTMLElement>('[data-pane="3d"]')!,
     capture: (scale) => renderer.capture(scale),
+    drawCrosshairs: (ctx) => crosshair3d.paint(ctx),
 };
 const snapshotViews = [...mpr.getSnapshotViews(), view3d];
 

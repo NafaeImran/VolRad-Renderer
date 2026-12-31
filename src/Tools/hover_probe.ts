@@ -42,7 +42,7 @@ export function probeStudyAtWorld(
 }
 
 //slab-method ray vs AABB intersection; returns [tMin, tMax] in [0, 1] or null
-function intersectRayBox(p0: Vec3, p1: Vec3, b: number[]): [number, number] | null {
+export function intersectRayBox(p0: Vec3, p1: Vec3, b: number[]): [number, number] | null {
     let tMin = 0;
     let tMax = 1;
     for (let a = 0; a < 3; a++) {
