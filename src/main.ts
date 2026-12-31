@@ -31,7 +31,10 @@ import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 import { createCardPanel } from './ui/cardPanel';
 import { Choice, SliderField, trimNumber } from './ui/controls';
-import { createMeasureCard, type ActiveTool } from './ui/measureCard';
+import { createMeasureCard, type ActiveTool, type MeasureKind } from './ui/measureCard';
+import type { MeasureTool } from './Tools/measurements';
+import { createSceneStore, type PipelineNode } from './state/sceneStore';
+import { createPipelineInspector } from './Tools/pipeline_inspector';
 import {
     parseSceneState,
     remapGaussians,
@@ -60,6 +63,8 @@ const leftPanel = createCardPanel(leftPanelEl, { storageKey: 'volrad.layout.left
 const toolPane = createCardPanel(toolPaneEl, { storageKey: 'volrad.layout.tools', defaultOpen: true, autoHide: true });
 
 const renderer = new VolumeRenderer(document.getElementById('view')!);
+const sceneStore = createSceneStore();
+createPipelineInspector(byId('pipeline-tree'), sceneStore);
 const infoEl = document.getElementById('info') as HTMLParagraphElement;
 const opacityEditorEl = document.getElementById('opacity-editor')!;
 const opacityLockNoteEl = document.getElementById('opacity-lock-note')!;
@@ -431,7 +436,10 @@ const gradientOpacity = createGradientOpacityControl(
     sliderField('grad-op-min'),
     sliderField('grad-op-max'),
     sliderField('grad-op-min-alpha'),
-    (state) => renderer.setGradientOpacity(state)
+    (state) => {
+        renderer.setGradientOpacity(state);
+        scheduleSummaries();
+    }
 );
 gradOpEnabled.addEventListener('change', () => syncCardSwitch('gradient', gradOpEnabled.checked, 'grad-op'));
 
@@ -635,6 +643,7 @@ const suvThreshold = createSuvThresholdControl(
         mpr.setPetThreshold(cutoff);
         renderer.setPetThreshold(cutoff, false);
         syncOpacityLock();
+        scheduleSummaries();
         renderer.render();
     }
 );
@@ -771,8 +780,191 @@ function updateSummaries(): void {
     const surfaces = renderer.getIsosurfaces().list().length;
     toolPane.setValue('isosurface', surfaces === 1 ? '1 surface' : `${surfaces || 'No'} surfaces`);
 
+    syncScenePipeline(study);
+    leftPanel.setValue('pipeline', sceneStore.describe());
+
     const shown = [showPet && 'PET', showCt && 'CT'].filter(Boolean).join('/') || 'hidden';
     byId('label-3d').textContent = ['3D', shown, mode, showPet ? petRange : showCt ? ctWindow : ''].filter(Boolean).join(' · ');
+}
+
+// Build the hierarchical scene tree for Tool 27 (Pipeline / Layer Inspector)
+function syncScenePipeline(study: VolumeStudy): void {
+    const ct = hasCT(study);
+    const isosurfaces = renderer.getIsosurfaces();
+    const allSurfaces = isosurfaces.list();
+
+    const makeIsoNode = (s: (typeof allSurfaces)[number]): PipelineNode => ({
+        id: `iso-${s.id}`,
+        kind: 'isosurface',
+        label: `Iso ${trimNumber(s.value, s.channel === 'CT' ? 0 : 2)} ${s.units}`,
+        detail: s.representation === 'wireframe' ? 'wireframe' : `${Math.round(s.opacity * 100)}%`,
+        color: s.color,
+        visible: s.visible,
+        removable: true,
+        children: [],
+        onToggleVisible: () => {
+            isosurfaces.update(s.id, { visible: !s.visible });
+            isosurfacePanel.refresh();
+            scheduleSummaries();
+        },
+        onRemove: () => {
+            isosurfaces.remove(s.id);
+            isosurfacePanel.refresh();
+            scheduleSummaries();
+        },
+        onFocus: () => setPaneTool('isosurface', true),
+    });
+
+    const petChildren: PipelineNode[] = [];
+    if (thresholdEnabledCheckbox.checked || suvThreshold.isEnabled()) {
+        petChildren.push({
+            id: 'filter-threshold',
+            kind: 'threshold',
+            label: 'SUV Threshold',
+            detail: suvThreshold.describe(),
+            visible: true,
+            removable: true,
+            children: [],
+            onToggleVisible: () => setAndNotify(thresholdEnabledCheckbox, false),
+            onRemove: () => setAndNotify(thresholdEnabledCheckbox, false),
+            onFocus: () => leftPanel.reveal('threshold'),
+        });
+    }
+    for (const s of allSurfaces) {
+        if (s.channel === 'PET') petChildren.push(makeIsoNode(s));
+    }
+
+    const ctChildren: PipelineNode[] = [];
+    for (const s of allSurfaces) {
+        if (s.channel === 'CT') ctChildren.push(makeIsoNode(s));
+    }
+
+    const gradState = gradientOpacity.getState();
+    const gradNode: PipelineNode | null = gradState.enabled
+        ? {
+            id: 'filter-gradient',
+            kind: 'gradient',
+            label: 'Gradient Opacity',
+            detail: gradientOpacity.describe(),
+            visible: true,
+            removable: true,
+            children: [],
+            onToggleVisible: () => setAndNotify(gradOpEnabled, false),
+            onRemove: () => setAndNotify(gradOpEnabled, false),
+            onFocus: () => leftPanel.reveal('gradient'),
+        }
+        : null;
+
+    if (gradNode && gradState.target === 'pet') petChildren.push(gradNode);
+    else if (gradNode && gradState.target === 'ct' && ct) ctChildren.push(gradNode);
+
+    const studyChildren: PipelineNode[] = [
+        {
+            id: 'channel-pet',
+            kind: 'pet',
+            label: 'PET Volume',
+            detail: `${study.pet.geometry.dimensions.join('×')} · ${study.pet.units}`,
+            color: '#f28c28',
+            visible: showPetCheckbox.checked,
+            children: petChildren,
+            onToggleVisible: () => setAndNotify(showPetCheckbox, !showPetCheckbox.checked),
+            onFocus: () => leftPanel.reveal('pet-tf'),
+        },
+    ];
+
+    if (ct && study.ct) {
+        studyChildren.push({
+            id: 'channel-ct',
+            kind: 'ct',
+            label: 'CT Volume',
+            detail: `${study.ct.geometry.dimensions.join('×')} · ${study.ct.units}`,
+            color: '#8a8f98',
+            visible: showCtCheckbox.checked,
+            children: ctChildren,
+            onToggleVisible: () => setAndNotify(showCtCheckbox, !showCtCheckbox.checked),
+            onFocus: () => leftPanel.reveal('ct-tf'),
+        });
+    }
+
+    if (gradNode && (gradState.target === 'both' || (gradState.target === 'ct' && !ct))) {
+        studyChildren.push(gradNode);
+    }
+
+    if (byId('tool-clip').getAttribute('aria-pressed') === 'true') {
+        studyChildren.push({
+            id: 'tool-node-clip',
+            kind: 'clip',
+            label: 'Clip Plane',
+            detail: `${renderer.getClipAxis() ?? 'Tilted'}${clipFlipCheckbox.checked ? ' · flipped' : ''}`,
+            visible: clipHandlesCheckbox.checked,
+            removable: true,
+            children: [],
+            onToggleVisible: () => setAndNotify(clipHandlesCheckbox, !clipHandlesCheckbox.checked),
+            onRemove: () => {
+                setPaneTool('clip', false);
+                scheduleSummaries();
+            },
+            onFocus: () => toolPane.reveal('clip'),
+        });
+    }
+
+    if (byId('tool-crop').getAttribute('aria-pressed') === 'true') {
+        studyChildren.push({
+            id: 'tool-node-crop',
+            kind: 'crop',
+            label: 'Cropping Box',
+            detail: cropHandlesCheckbox.checked ? 'handles on' : 'handles off',
+            visible: cropHandlesCheckbox.checked,
+            removable: true,
+            children: [],
+            onToggleVisible: () => setAndNotify(cropHandlesCheckbox, !cropHandlesCheckbox.checked),
+            onRemove: () => {
+                setPaneTool('crop', false);
+                scheduleSummaries();
+            },
+            onFocus: () => toolPane.reveal('crop'),
+        });
+    }
+
+    const measureEntries: Array<{ kind: MeasureKind; tool: MeasureTool }> = [
+        { kind: 'distance', tool: distanceRuler },
+        { kind: 'angle', tool: angleTool },
+        { kind: 'voi', tool: voiTool },
+        { kind: 'profile', tool: plotOverLine },
+    ];
+    for (const { kind, tool } of measureEntries) {
+        for (const item of tool.getItems()) {
+            studyChildren.push({
+                id: `measure-${kind}-${item.id}`,
+                kind,
+                label: item.name,
+                detail: item.value,
+                visible: item.visible,
+                removable: true,
+                children: [],
+                onToggleVisible: () => {
+                    tool.setVisible(item.id, !item.visible);
+                    scheduleSummaries();
+                },
+                onRemove: () => {
+                    tool.remove(item.id);
+                    scheduleSummaries();
+                },
+                onFocus: () => measureCard.selectItem(kind, item.id),
+            });
+        }
+    }
+
+    const studyLabel = study.source.format === 'dicom' ? 'DICOM Study' : 'Test PET Study';
+    const studyDetail = study.source.format === 'dicom' ? `${study.source.files.length} files` : 'synthetic';
+    sceneStore.setRoot({
+        id: 'study-root',
+        kind: 'study',
+        label: studyLabel,
+        detail: studyDetail,
+        children: studyChildren,
+        onFocus: () => leftPanel.reveal('study'),
+    });
 }
 
 let summariesQueued = false;
@@ -788,8 +980,11 @@ function scheduleSummaries(): void {
 for (const panel of [leftPanelEl, toolPaneEl]) {
     for (const type of ['input', 'change', 'click']) panel.addEventListener(type, scheduleSummaries);
 }
-// Surfaces are added when their mesh is ready, some time after the click.
+// Toolbar buttons (Clip, Crop, Isosurface) also change the active scene objects.
+document.querySelector('.toolbar')?.addEventListener('click', scheduleSummaries);
+// Surfaces and measurements update asynchronously / from viewport clicks.
 new MutationObserver(scheduleSummaries).observe(byId('iso-list'), { childList: true });
+new MutationObserver(scheduleSummaries).observe(byId('measure-list'), { childList: true, subtree: true, characterData: true });
 
 function showStudy(study: VolumeStudy): void {
     exitPetMipCine();
@@ -1180,32 +1375,9 @@ const EMPTY_FOLDER_WARNING =
     'On Windows, the browser skips files whose path exceeds 260 characters. ' +
     'Try moving the DICOM folder to a shorter path (e.g. C:\\dicom) and loading it again.';
 
-let dicomPickerPending = false;
-
-loadDicomButton.onclick = () => {
-    dicomPickerPending = true;
-    dicomInput.click();
-};
-
-// clear pending flag when the user explicitly cancels the OS folder picker
-dicomInput.addEventListener('cancel', () => {
-    dicomPickerPending = false;
-});
-
-// Chromium can close the folder picker without firing change or cancel if every file was skipped (>260 char paths on Windows)
-if ('oncancel' in dicomInput) {
-    window.addEventListener('focus', () => {
-        if (!dicomPickerPending) return;
-        window.setTimeout(() => {
-            if (!dicomPickerPending) return;
-            dicomPickerPending = false;
-            alert(EMPTY_FOLDER_WARNING);
-        }, 500);
-    });
-}
+loadDicomButton.onclick = () => dicomInput.click();
 
 dicomInput.onchange = async () => {
-    dicomPickerPending = false;
     const files = Array.from(dicomInput.files ?? []);
     dicomInput.value = ''; // allow re-selecting the same folder
     if (files.length === 0) {

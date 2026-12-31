@@ -147,4 +147,5 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+.idea/
 /src/Loader/Test Files/

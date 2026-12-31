@@ -338,6 +338,7 @@ export function createVoiTool(
     let radiusMm = radiusField.value;
     let nextId = 1;
     let vois: VoiItem[] = [];
+    const hiddenIds = new Set<number>();
     let selectedId: number | null = null;
     let dragging: { id: number; viewId: RulerViewId } | null = null;
     let redrawQueued = false;
@@ -424,6 +425,7 @@ export function createVoiTool(
             svg.innerHTML = '';
 
             for (const v of vois) {
+                if (hiddenIds.has(v.id)) continue;
                 const isSel = v.id === selectedId;
                 const lineCls = `voi-outline${isSel ? ' voi-outline--selected' : ''}`;
                 const r = v.radiusMm;
@@ -623,11 +625,17 @@ export function createVoiTool(
         cancelDraft: () => false,
         getItems: () => vois.map((v) => {
             const pet = statsOf(v)?.pet;
-            return { id: v.id, name: v.name, value: pet ? `max ${fmtSuv(pet.suvMax, pet.units)} ${pet.units}` : '' };
+            return {
+                id: v.id,
+                name: v.name,
+                value: pet ? `max ${fmtSuv(pet.suvMax, pet.units)} ${pet.units}` : '',
+                visible: !hiddenIds.has(v.id),
+            };
         }),
         getMeasurements: () => vois.map(({ id, shape: s, center, radiusMm: r }) => ({ id, shape: s, center: [...center], radiusMm: r })),
         setMeasurements(items) {
             vois = uniqueIds(items).map((v) => ({ ...v, name: `VOI ${v.id}` }));
+            hiddenIds.clear();
             nextId = Math.max(0, ...vois.map((v) => v.id)) + 1;
             dragging = null;
             statsCache.clear();
@@ -643,8 +651,15 @@ export function createVoiTool(
             renderStats();
             scheduleRedraw();
         },
+        setVisible(id, visible) {
+            if (visible) hiddenIds.delete(id);
+            else hiddenIds.add(id);
+            events.onChange();
+            scheduleRedraw();
+        },
         remove(id) {
             vois = vois.filter((v) => v.id !== id);
+            hiddenIds.delete(id);
             changed(id);
         },
         setStudy(nextStudy: VolumeStudy | undefined) {

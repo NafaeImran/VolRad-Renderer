@@ -5,6 +5,7 @@ export interface MeasureItem {
     name: string;
     /** e.g. "32.0 mm" */
     value: string;
+    visible: boolean;
 }
 
 export interface MeasureToolEvents {
@@ -24,6 +25,7 @@ export interface MeasureTool {
     getItems(): MeasureItem[];
     /** Highlight one measurement in the views (null = none). */
     select(id: number | null): void;
+    setVisible(id: number, visible: boolean): void;
     remove(id: number): void;
     clear(): void;
 }
