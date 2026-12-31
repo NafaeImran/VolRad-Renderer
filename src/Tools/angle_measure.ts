@@ -67,6 +67,7 @@ export function createAngleTool(
     let active = false;
     let nextId = 1;
     let measurements: AngleMeasurement[] = [];
+    const hiddenIds = new Set<number>();
     let draft: Draft | null = null;
     let dragging: { id: number; key: AnglePointKey; viewId: RulerViewId } | null = null;
     let selectedId: number | null = null;
@@ -149,6 +150,7 @@ export function createAngleTool(
             svg.innerHTML = '';
 
             for (const m of measurements) {
+                if (hiddenIds.has(m.id)) continue;
                 // Slices show only angles drawn on their own plane, dimmed when scrolled off them.
                 let dimmed = false;
                 if (vp.id !== '3d') {
@@ -293,10 +295,12 @@ export function createAngleTool(
             id: m.id,
             name: `Angle ${m.id} · ${m.viewLabel}`,
             value: formatAngle(angleDegrees(m.a, m.v, m.c)),
+            visible: !hiddenIds.has(m.id),
         })),
         getMeasurements: () => measurements.map(({ id, a, v, c, viewId }) => ({ id, a: [...a], v: [...v], c: [...c], viewId })),
         setMeasurements(items) {
             measurements = uniqueIds(items).map((m) => ({ ...m, viewLabel: viewports.find((vp) => vp.id === m.viewId)?.label ?? '' }));
+            hiddenIds.clear();
             nextId = Math.max(0, ...measurements.map((m) => m.id)) + 1;
             draft = null;
             dragging = null;
@@ -308,13 +312,21 @@ export function createAngleTool(
             selectedId = id;
             scheduleRedraw();
         },
+        setVisible(id, visible) {
+            if (visible) hiddenIds.delete(id);
+            else hiddenIds.add(id);
+            events.onChange();
+            scheduleRedraw();
+        },
         remove(id) {
             measurements = measurements.filter((m) => m.id !== id);
+            hiddenIds.delete(id);
             events.onChange();
             scheduleRedraw();
         },
         clear() {
             measurements = [];
+            hiddenIds.clear();
             draft = null;
             dragging = null;
             nextId = 1;

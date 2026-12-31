@@ -1168,6 +1168,157 @@ button { cursor: pointer; }
   white-space: nowrap;
 }
 
+/* ---------- Pipeline / Layer Inspector (Tool 27) ---------- */
+.pipe-tree {
+  --pipe-depth: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pipe-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pipe-children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pipe-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  padding: 2px 4px 2px calc(4px + var(--pipe-depth, 0) * 14px);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  border: 1px solid transparent;
+  transition: background-color 0.1s var(--ease), border-color 0.1s var(--ease);
+}
+.pipe-row:hover {
+  background: var(--surface-3);
+}
+.pipe-row--selected {
+  border-color: var(--link);
+  background: #edf4ff;
+}
+.pipe-row--selected:hover {
+  background: #e2eeff;
+}
+.pipe-row--hidden .pipe-label,
+.pipe-row--hidden .pipe-detail {
+  opacity: 0.48;
+}
+.pipe-twisty {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+}
+.pipe-twisty:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--text);
+}
+.pipe-twisty .icon {
+  width: 12px;
+  height: 12px;
+  transition: transform 0.12s var(--ease);
+}
+.pipe-twisty--open .icon {
+  transform: rotate(90deg);
+}
+.pipe-twisty--leaf {
+  pointer-events: none;
+}
+.pipe-eye {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+}
+.pipe-eye:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+.pipe-eye--off {
+  color: var(--text-2);
+  opacity: 0.55;
+}
+.pipe-eye .icon {
+  width: 14px;
+  height: 14px;
+}
+.pipe-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+}
+.pipe-pick .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-2);
+}
+.pipe-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+.pipe-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.pipe-label {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pipe-detail {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.pipe-del {
+  width: 24px;
+  height: 24px;
+  color: var(--text-2);
+}
+.pipe-del .icon {
+  width: 13px;
+  height: 13px;
+}
+.pipe-del:hover {
+  color: var(--text);
+}
+
 /* ---------- Narrow screens: view on top, panel under it ---------- */
 @media (max-width: 1000px) {
   .app { height: auto; min-height: 100vh; }

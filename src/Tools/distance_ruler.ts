@@ -55,6 +55,7 @@ export function createDistanceRulerTool(
     let active = false;
     let nextId = 1;
     let measurements: RulerMeasurement[] = [];
+    const hiddenIds = new Set<number>();
     let draft: { viewId: RulerViewId; viewLabel: string; a: Vec3; b: Vec3 } | null = null;
     let dragging: { id: number; end: 'a' | 'b'; viewId: RulerViewId } | null = null;
     let selectedId: number | null = null;
@@ -151,6 +152,7 @@ export function createDistanceRulerTool(
 
             //draw placed measurements
             for (const m of measurements) {
+                if (hiddenIds.has(m.id)) continue;
                 //on 2D slices only show rulers from that plane (or both endpoints near the current slice)
                 let dimmed = false;
                 if (vp.id !== '3d') {
@@ -328,10 +330,12 @@ export function createDistanceRulerTool(
             id: m.id,
             name: `Distance ${m.id} · ${m.viewLabel}`,
             value: `${worldDistanceMm(m.a, m.b).toFixed(1)} mm`,
+            visible: !hiddenIds.has(m.id),
         })),
         getMeasurements: () => measurements.map(({ id, a, b, viewId }) => ({ id, a: [...a], b: [...b], viewId })),
         setMeasurements(items) {
             measurements = uniqueIds(items).map((m) => ({ ...m, viewLabel: viewports.find((vp) => vp.id === m.viewId)?.label ?? '' }));
+            hiddenIds.clear();
             nextId = Math.max(0, ...measurements.map((m) => m.id)) + 1;
             draft = null;
             dragging = null;
@@ -343,13 +347,21 @@ export function createDistanceRulerTool(
             selectedId = id;
             scheduleRedraw();
         },
+        setVisible(id, visible) {
+            if (visible) hiddenIds.delete(id);
+            else hiddenIds.add(id);
+            events.onChange();
+            scheduleRedraw();
+        },
         remove(id) {
             measurements = measurements.filter((m) => m.id !== id);
+            hiddenIds.delete(id);
             events.onChange();
             scheduleRedraw();
         },
         clear() {
             measurements = [];
+            hiddenIds.clear();
             draft = null;
             dragging = null;
             nextId = 1;

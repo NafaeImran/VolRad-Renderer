@@ -49,6 +49,7 @@ export function createPlotOverLineTool(
     let study: VolumeStudy | undefined;
     let active = false;
     let line: ProfileLine | null = null;
+    let lineVisible = true;
     let draft: ProfileLine | null = null;
     let dragging: { end: 'a' | 'b'; viewId: RulerViewId } | null = null;
     let hoverT: number | null = null;
@@ -137,7 +138,7 @@ export function createPlotOverLineTool(
         for (const vp of viewports) {
             const svg = overlays.get(vp.id)!;
             svg.innerHTML = '';
-            if (line) {
+            if (line && lineVisible) {
                 // A slice shows only lines drawn on its own plane, dimmed when scrolled off them.
                 const show = vp.id === '3d' || line.viewId === vp.id;
                 const onSlice = vp.id === '3d' || !vp.isWorldOnSlice ||
@@ -266,18 +267,24 @@ export function createPlotOverLineTool(
         },
         // There is one profile at a time: drawing a new line replaces it.
         getItems: () => (line
-            ? [{ id: 1, name: `Profile · ${line.viewLabel}`, value: `${dist(line.a, line.b).toFixed(1)} mm` }]
+            ? [{ id: 1, name: `Profile · ${line.viewLabel}`, value: `${dist(line.a, line.b).toFixed(1)} mm`, visible: lineVisible }]
             : []),
         getLine: () => (line ? { a: [...line.a], b: [...line.b], viewId: line.viewId } : null),
         setLine(next) {
             clear();
             if (!next) return;
             line = { ...next, viewLabel: viewports.find((vp) => vp.id === next.viewId)?.label ?? '' };
+            lineVisible = true;
             events.onChange();
             updateHint();
         },
         select(id) {
             selected = id !== null;
+            scheduleRedraw();
+        },
+        setVisible(_id, visible) {
+            lineVisible = visible;
+            events.onChange();
             scheduleRedraw();
         },
         remove: clear,
