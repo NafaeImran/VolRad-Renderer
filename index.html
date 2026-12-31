@@ -38,6 +38,7 @@
         </a>
         <div class="topbar__end">
           <button id="shortcuts-btn" class="btn btn--tonal btn--round" type="button" aria-label="Keyboard and mouse shortcuts" title="Keyboard and mouse shortcuts">?</button>
+          <button id="topbar-metadata" class="btn btn--tonal" type="button" title="Inspect DICOM headers, volume geometry, registration, and SUVbw derivation">Metadata</button>
           <button id="screenshot-btn" class="btn btn--tonal" type="button" title="Save the views as a picture (.png)">Screenshot</button>
           <div id="screenshot-menu" class="menu screenshot-menu" role="group" aria-label="Screenshot options">
             <div id="screenshot-views" class="segmented" role="group" aria-label="Views to capture"></div>
@@ -88,6 +89,9 @@
           <section class="card" data-card="study" data-title="Study">
             <div class="card__body">
             <p id="info" class="info">No study loaded</p>
+            <div class="field">
+              <button id="open-metadata" class="btn btn--tonal btn--sm" type="button">Inspect DICOM &amp; SUV metadata</button>
+            </div>
             <div id="series-fields" hidden>
             <div class="field">
               <label for="pet-series">PET series</label>
@@ -566,6 +570,7 @@
       <div id="state-notice-text"></div>
       <button id="state-notice-close" class="icon-btn" type="button" aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
     </div>
+    <dialog id="metadata-dialog" class="meta-dialog" aria-label="DICOM and SUV metadata inspector"></dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

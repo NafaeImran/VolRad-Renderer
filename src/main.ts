@@ -27,6 +27,7 @@ import { createAngleTool } from './Tools/angle_measure';
 import { createLightingQualityControl } from './Tools/lighting_quality';
 import { createThickSlabControl, SLAB_MODES, slabLabel, type SlabMode, type SlabSettings, DEFAULT_SLAB } from './Tools/thick_slab';
 import { createTurntableControl } from './Tools/cine_turntable';
+import { createMetadataInspector } from './Tools/metadata_inspector';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 import { createCardPanel } from './ui/cardPanel';
@@ -72,6 +73,9 @@ const opacityLockNoteEl = document.getElementById('opacity-lock-note')!;
 const ctOpacityEditorEl = document.getElementById('ct-opacity-editor')!;
 const scalarBarEl = document.getElementById('scalar-bar')!;
 const scalarBar = createScalarBarOverlay(scalarBarEl);
+const metadataInspector = createMetadataInspector(byId<HTMLDialogElement>('metadata-dialog'));
+byId('open-metadata').addEventListener('click', () => metadataInspector.open());
+byId('topbar-metadata').addEventListener('click', () => metadataInspector.open());
 
 
 // MPR Slice Views Logic (axial / coronal / sagittal, sharing the 3D colour maps)
@@ -1057,6 +1061,7 @@ function showStudy(study: VolumeStudy): void {
     syncOpacityLock();
 
     infoEl.textContent = describeStudy(study);
+    metadataInspector.setStudy(study);
     hoverProbe.clear();
     distanceRuler.clear();
     angleTool.clear();
