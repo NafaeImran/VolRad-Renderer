@@ -948,6 +948,226 @@ button { cursor: pointer; }
 .tf canvas { display: block; }
 .tf--locked { opacity: 0.35; }
 
+/* ---------- DICOM & SUV Metadata Inspector (Tool 28) ---------- */
+.meta-dialog {
+  width: min(860px, calc(100vw - 32px));
+  max-height: min(84vh, 760px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+}
+.meta-dialog::backdrop {
+  background: rgba(15, 15, 15, 0.42);
+  backdrop-filter: blur(2px);
+}
+.meta-shell {
+  display: flex;
+  flex-direction: column;
+  max-height: min(84vh, 760px);
+}
+.meta-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 10px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.meta-header__title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.meta-header h2 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.meta-subtitle {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.meta-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 20px 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.meta-tab {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-2);
+}
+.meta-tab:hover {
+  color: var(--text);
+}
+.meta-tab--active {
+  color: var(--text);
+  border-bottom-color: var(--text);
+}
+.meta-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 20px;
+}
+.meta-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.meta-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.meta-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.meta-section h3 {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.meta-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.meta-badge--ok {
+  background: #e6f4ea;
+  color: #137333;
+}
+.meta-badge--warn {
+  background: #fef7e0;
+  color: #b06000;
+}
+.meta-badge--muted {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+.meta-subcard {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.meta-subcard h4 {
+  margin: 0 0 6px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.meta-kv {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+.meta-kv th,
+.meta-kv td {
+  padding: 4px 6px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  text-align: left;
+  vertical-align: top;
+}
+.meta-kv tr:last-child th,
+.meta-kv tr:last-child td {
+  border-bottom: 0;
+}
+.meta-kv th {
+  width: 40%;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.meta-kv td {
+  color: var(--text);
+  word-break: break-word;
+}
+.meta-mono {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.meta-formula {
+  margin: 2px 0 0;
+}
+.meta-tags {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.meta-tag-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.meta-search {
+  flex: 1;
+  min-width: 200px;
+}
+.meta-tag-count {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.meta-tag-table-wrap {
+  max-height: 52vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.meta-tag-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+.meta-tag-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  padding: 6px 8px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.meta-tag-table tbody td {
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  vertical-align: top;
+}
+.meta-tag-table tbody tr:hover {
+  background: var(--surface-2);
+}
+.meta-tag-val {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------- Narrow screens: view on top, panel under it ---------- */
 @media (max-width: 1000px) {
   .app { height: auto; min-height: 100vh; }

@@ -2,7 +2,7 @@ import dicomParser from 'dicom-parser'
 const PET_CLASS_UID="1.2.840.10008.5.1.4.1.1.128"
 const CT_CLASS_UID="1.2.840.10008.5.1.4.1.1.2"
 type DataSet = ReturnType<typeof dicomParser.parseDicom>;
-import {createStudy, type Vec3, type VolumeChannel, type VolumeGeometry, type VolumeStudy,type ScalarUnits} from "../volume/VolumeStudy.ts";
+import {createStudy, type DicomTagEntry, type Vec3, type VolumeChannel, type VolumeGeometry, type VolumeStudy,type ScalarUnits} from "../volume/VolumeStudy.ts";
 import { createChannel } from '../volume/VolumeStudy.ts';
 export interface Slice {
     data: Uint8Array;
@@ -363,64 +363,200 @@ function dicomTimeToSeconds(t:string):number
 
 }
 
-export function computeSuvFactor(slice:Slice):number|null
+export interface SuvDerivation {
+    rawUnits?: string;
+    decayCorrection?: string;
+    patientWeightKg?: number;
+    injectedDoseBq?: number;
+    halfLifeSec?: number;
+    injectionTime?: string;
+    seriesTime?: string;
+    elapsedSec?: number;
+    decayedDoseBq?: number;
+    factor: number | null;
+    reason?: string;
+}
+
+export function extractSuvDerivation(slice:Slice):SuvDerivation
 {
     const dataset=slice.dataset;
-    const units=dataset.string('x00541001');
-    if(units !== 'BQML' )
-    {return null;}
-    const decay=dataset.string('x00541102');
-    if(decay !== 'START')
-    {return null;}
-
-    const weight=dataset.floatString('x00101030');
-    if(!weight)
-    {
-        return null;
-    }
+    const rawUnits=dataset.string('x00541001');
+    const decayCorrection=dataset.string('x00541102');
+    const patientWeightKg=dataset.floatString('x00101030');
     const seriesTime=dataset.string('x00080031');
-    if(!seriesTime)
-    {return null;}
     const radInfoData = dataset.elements.x00540016?.items?.[0]?.dataSet;
-    if(!radInfoData)
-        {return null;}
-    const radTotalDoses=radInfoData.floatString('x00181074');
-    if(!radTotalDoses)
-    {
-        return null;
-    }
-    const radHalfLife=radInfoData.floatString('x00181075');
-    if(!radHalfLife)
-    {
-        return null;
-    }
-    const radStartTime=radInfoData.string('x00181072');
-    if(!radStartTime)
-    {
-        return null;
+    const injectedDoseBq=radInfoData?.floatString('x00181074');
+    const halfLifeSec=radInfoData?.floatString('x00181075');
+    const injectionTime=radInfoData?.string('x00181072');
 
-    }
+    const base:SuvDerivation={
+        rawUnits,
+        decayCorrection,
+        patientWeightKg,
+        injectedDoseBq,
+        halfLifeSec,
+        injectionTime,
+        seriesTime,
+        factor:null,
+    };
 
-    const injectionSeconds=dicomTimeToSeconds(radStartTime);
+    if(rawUnits !== 'BQML') return {...base, reason:`Unsupported PET units (${rawUnits ?? 'missing'})`};
+    if(decayCorrection !== 'START') return {...base, reason:`Decay correction is ${decayCorrection ?? 'missing'} (requires START)`};
+    if(!patientWeightKg) return {...base, reason:'Missing patient weight (0010,1030)'};
+    if(!seriesTime) return {...base, reason:'Missing series time (0008,0031)'};
+    if(!radInfoData) return {...base, reason:'Missing radiopharmaceutical sequence (0054,0016)'};
+    if(!injectedDoseBq) return {...base, reason:'Missing total injected dose (0018,1074)'};
+    if(!halfLifeSec) return {...base, reason:'Missing radionuclide half-life (0018,1075)'};
+    if(!injectionTime) return {...base, reason:'Missing injection start time (0018,1072)'};
+
+    const injectionSeconds=dicomTimeToSeconds(injectionTime);
     const seriesSeconds=dicomTimeToSeconds(seriesTime);
-    let timeElapsed=seriesSeconds-injectionSeconds;
-    if(timeElapsed<0)
+    let elapsedSec=seriesSeconds-injectionSeconds;
+    if(elapsedSec<0) elapsedSec+=24*3600;
+    if(elapsedSec<0||elapsedSec>24*3600)
     {
-        timeElapsed+=24*3600;
+        return {...base, elapsedSec, reason:'Elapsed decay time out of range'};
     }
-    if(timeElapsed<0||timeElapsed>24*3600)
-    {
-        return null;
+    const decayedDoseBq=injectedDoseBq*Math.exp(-Math.log(2)*(elapsedSec/halfLifeSec));
+    const factor=(patientWeightKg*1000)/decayedDoseBq;
+    return {...base, elapsedSec, decayedDoseBq, factor};
+}
+
+export function computeSuvFactor(slice:Slice):number|null
+{
+    return extractSuvDerivation(slice).factor;
+}
+
+// Common DICOM tag names for the metadata inspector table
+const DICOM_TAG_NAMES: Record<string, string> = {
+    x00080005: 'SpecificCharacterSet',
+    x00080008: 'ImageType',
+    x00080016: 'SOPClassUID',
+    x00080018: 'SOPInstanceUID',
+    x00080020: 'StudyDate',
+    x00080021: 'SeriesDate',
+    x00080022: 'AcquisitionDate',
+    x00080023: 'ContentDate',
+    x00080030: 'StudyTime',
+    x00080031: 'SeriesTime',
+    x00080032: 'AcquisitionTime',
+    x00080033: 'ContentTime',
+    x00080050: 'AccessionNumber',
+    x00080060: 'Modality',
+    x00080070: 'Manufacturer',
+    x00080080: 'InstitutionName',
+    x00081030: 'StudyDescription',
+    x0008103e: 'SeriesDescription',
+    x00081090: 'ManufacturerModelName',
+    x00100010: 'PatientName',
+    x00100020: 'PatientID',
+    x00100030: 'PatientBirthDate',
+    x00100040: 'PatientSex',
+    x00101010: 'PatientAge',
+    x00101020: 'PatientSize',
+    x00101030: 'PatientWeight',
+    x00180015: 'BodyPartExamined',
+    x00180050: 'SliceThickness',
+    x00180060: 'KVP',
+    x00181020: 'SoftwareVersions',
+    x00181071: 'RadiopharmaceuticalVolume',
+    x00181072: 'RadiopharmaceuticalStartTime',
+    x00181074: 'RadionuclideTotalDose',
+    x00181075: 'RadionuclideHalfLife',
+    x00181076: 'RadionuclidePositronFraction',
+    x00181078: 'RadiopharmaceuticalStartDateTime',
+    x00181150: 'ExposureTime',
+    x00181151: 'XRayTubeCurrent',
+    x00181210: 'ConvolutionKernel',
+    x00185100: 'PatientPosition',
+    x0020000d: 'StudyInstanceUID',
+    x0020000e: 'SeriesInstanceUID',
+    x00200010: 'StudyID',
+    x00200011: 'SeriesNumber',
+    x00200013: 'InstanceNumber',
+    x00200032: 'ImagePositionPatient',
+    x00200037: 'ImageOrientationPatient',
+    x00200052: 'FrameOfReferenceUID',
+    x00201041: 'SliceLocation',
+    x00280002: 'SamplesPerPixel',
+    x00280004: 'PhotometricInterpretation',
+    x00280010: 'Rows',
+    x00280011: 'Columns',
+    x00280030: 'PixelSpacing',
+    x00280100: 'BitsAllocated',
+    x00280101: 'BitsStored',
+    x00280102: 'HighBit',
+    x00280103: 'PixelRepresentation',
+    x00281050: 'WindowCenter',
+    x00281051: 'WindowWidth',
+    x00281052: 'RescaleIntercept',
+    x00281053: 'RescaleSlope',
+    x00281054: 'RescaleType',
+    x00540016: 'RadiopharmaceuticalInformationSequence',
+    x00540081: 'NumberOfSlices',
+    x00541000: 'SeriesType',
+    x00541001: 'Units',
+    x00541002: 'CountsSource',
+    x00541100: 'RandomsCorrectionMethod',
+    x00541101: 'AttenuationCorrectionMethod',
+    x00541102: 'DecayCorrection',
+    x00541103: 'ReconstructionMethod',
+    x00541300: 'FrameReferenceTime',
+    x00541321: 'DecayFactor',
+};
+
+function formatTagKey(key: string): string {
+    const clean = key.replace(/^x/i, '').toUpperCase();
+    return clean.length === 8 ? `(${clean.slice(0, 4)},${clean.slice(4)})` : key;
+}
+
+function readElementValue(dataset: DataSet, key: string, vr: string, length: number): string {
+    if (key === 'x7fe00010') return `<PixelData, ${length.toLocaleString()} bytes>`;
+    if (vr === 'SQ') return `<Sequence>`;
+    if (vr === 'OB' || vr === 'OW' || vr === 'OF' || vr === 'OD' || vr === 'UN') {
+        return `<${vr}, ${length.toLocaleString()} bytes>`;
     }
-    const decayedDose=radTotalDoses*Math.exp(-Math.log(2)*(timeElapsed/radHalfLife));
-    return (weight*1000)/decayedDose;
+    if (vr === 'US') return String(dataset.uint16(key) ?? '');
+    if (vr === 'SS') return String(dataset.int16(key) ?? '');
+    if (vr === 'UL') return String(dataset.uint32(key) ?? '');
+    if (vr === 'SL') return String(dataset.int32(key) ?? '');
+    if (vr === 'FL') return String(dataset.float(key) ?? '');
+    if (vr === 'FD') return String(dataset.double(key) ?? '');
+    if (length > 512) return `<${vr || 'data'}, ${length.toLocaleString()} bytes>`;
+    const str = dataset.string(key);
+    if (str === undefined) return '';
+    // strip non-printable bytes if a private/implicit tag wasn't text
+    return str.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').trim();
+}
 
-
-
-
-
-
-
+function extractDicomTags(dataset: DataSet, prefix = ''): DicomTagEntry[] {
+    const entries: DicomTagEntry[] = [];
+    const keys = Object.keys(dataset.elements).sort();
+    for (const key of keys) {
+        const el = dataset.elements[key];
+        const vr = el.vr ?? '';
+        const name = DICOM_TAG_NAMES[key] ?? (parseInt(key.slice(1, 5), 16) % 2 === 1 ? 'PrivateTag' : 'Unknown');
+        if (el.items && el.items.length > 0) {
+            entries.push({
+                tag: `${prefix}${formatTagKey(key)}`,
+                name,
+                vr: vr || 'SQ',
+                value: `${el.items.length} item${el.items.length === 1 ? '' : 's'}`,
+            });
+            // expand radiopharmaceutical sequence so SUV tags appear in the searchable table
+            if (key === 'x00540016' && el.items[0]?.dataSet) {
+                entries.push(...extractDicomTags(el.items[0].dataSet, '↳ '));
+            }
+            continue;
+        }
+        entries.push({
+            tag: `${prefix}${formatTagKey(key)}`,
+            name,
+            vr,
+            value: readElementValue(dataset, key, vr, el.length),
+        });
+    }
+    return entries;
 }
 function buildSeriesVolume(series:Slice[]):{sortedSlices:Slice[],geometry:VolumeGeometry,scalars:Float32Array}
 {
@@ -532,7 +668,8 @@ export function buildStudyFromSelection(
 
     const { sortedSlices: petSortedSlices, geometry: petGeometry, scalars: petScalars } =
         buildSeriesVolume(petSeries);
-    const suvFactor = computeSuvFactor(petSortedSlices[0]);
+    const suv = extractSuvDerivation(petSortedSlices[0]);
+    const suvFactor = suv.factor;
     let petUnits: ScalarUnits;
     if (suvFactor !== null) {
         for (let i = 0; i < petScalars.length; i++) {
@@ -542,10 +679,22 @@ export function buildStudyFromSelection(
     } else {
         petUnits = 'Bq/ml';
     }
-    const petMetadata = {
+    const petMetadata: Record<string, string | number> = {
         seriesDescription: petInfo.description,
+        seriesUID: petInfo.seriesUID,
         studyUID: petSeries[0].dataset.string('x0020000d') ?? 'unknown',
         frameOfReferenceUID: petSeries[0].frameOfRefUID ?? 'unknown',
+        ...(suv.rawUnits !== undefined && { suvRawUnits: suv.rawUnits }),
+        ...(suv.decayCorrection !== undefined && { suvDecayCorrection: suv.decayCorrection }),
+        ...(suv.patientWeightKg !== undefined && { suvPatientWeightKg: suv.patientWeightKg }),
+        ...(suv.injectedDoseBq !== undefined && { suvInjectedDoseBq: suv.injectedDoseBq }),
+        ...(suv.halfLifeSec !== undefined && { suvHalfLifeSec: suv.halfLifeSec }),
+        ...(suv.injectionTime !== undefined && { suvInjectionTime: suv.injectionTime }),
+        ...(suv.seriesTime !== undefined && { suvSeriesTime: suv.seriesTime }),
+        ...(suv.elapsedSec !== undefined && { suvElapsedSec: suv.elapsedSec }),
+        ...(suv.decayedDoseBq !== undefined && { suvDecayedDoseBq: suv.decayedDoseBq }),
+        ...(suv.factor !== null && { suvFactor: suv.factor }),
+        ...(suv.reason !== undefined && { suvReason: suv.reason }),
     };
     const petChannel = createChannel({
         modality: 'PT',
@@ -553,6 +702,7 @@ export function buildStudyFromSelection(
         scalars: petScalars,
         units: petUnits,
         metadata: petMetadata,
+        dicomTags: extractDicomTags(petSortedSlices[0].dataset),
     });
 
     let ctChannel: VolumeChannel | undefined;
@@ -561,9 +711,10 @@ export function buildStudyFromSelection(
             if (!ctSameFrame) {
                 console.warn('different exam, alignment not guaranteed');
             }
-            const { geometry: ctGeometry, scalars: ctScalars } = buildSeriesVolume(ctSeries);
+            const { sortedSlices: ctSortedSlices, geometry: ctGeometry, scalars: ctScalars } = buildSeriesVolume(ctSeries);
             const ctMetadata = {
                 seriesDescription: ctInfo.description,
+                seriesUID: ctInfo.seriesUID,
                 sameFrameAsPet: ctSameFrame ? 'yes' : 'no',
                 studyUID: ctSeries[0].dataset.string('x0020000d') ?? 'unknown',
                 frameOfReferenceUID: ctSeries[0].frameOfRefUID ?? 'unknown',
@@ -574,6 +725,7 @@ export function buildStudyFromSelection(
                 scalars: ctScalars,
                 units: 'HU',
                 metadata: ctMetadata,
+                dicomTags: extractDicomTags(ctSortedSlices[0].dataset),
             });
         }
     } catch (err) {

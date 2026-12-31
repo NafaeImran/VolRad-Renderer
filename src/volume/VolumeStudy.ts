@@ -52,6 +52,13 @@ export interface VolumeGeometry {
   direction: number[];
 }
 
+export interface DicomTagEntry {
+  tag: string;
+  name: string;
+  vr: string;
+  value: string;
+}
+
 export interface VolumeChannel {
   modality: Modality;
   geometry: VolumeGeometry;
@@ -65,6 +72,8 @@ export interface VolumeChannel {
   range: [number, number];
   /** Free-form info the reader wants to pass along (series description, patient weight, ...). */
   metadata: Record<string, string | number>;
+  /** Raw DICOM tags extracted from the reference slice (if loaded from DICOM). */
+  dicomTags?: DicomTagEntry[];
 }
 
 export interface VolumeStudy {
@@ -104,6 +113,7 @@ export function createChannel(args: {
   scalars: VoxelArray;
   units?: ScalarUnits;
   metadata?: Record<string, string | number>;
+  dicomTags?: DicomTagEntry[];
 }): VolumeChannel {
   const geometry: VolumeGeometry = {
     dimensions: args.geometry.dimensions,
@@ -129,6 +139,7 @@ export function createChannel(args: {
     units: args.units ?? (args.modality === 'CT' ? 'HU' : 'unknown'),
     range: computeRange(args.scalars),
     metadata: args.metadata ?? {},
+    ...(args.dicomTags ? { dicomTags: args.dicomTags } : {}),
   };
 }
 
