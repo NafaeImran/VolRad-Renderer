@@ -56,9 +56,9 @@ import {
     type BatchOptions,
     type CommandApi,
     type CommandCall,
-    type CommandHost,
     type CommandName,
 } from './copilot/commandApi';
+import type { CommandHost, PetMipCineSavedState } from './copilot/commandHost';
 
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1536,10 +1536,31 @@ const commandHost: CommandHost = {
         if (state.direction !== undefined) setAndNotify(byId<HTMLSelectElement>('cine-direction'), String(state.direction));
         if (state.playing !== undefined) renderer.setTurntable({ playing: state.playing });
     },
-    isPetMipCineActive: () => beforeCine !== undefined,
+    getPetMipCineState(): PetMipCineSavedState | null {
+        if (!beforeCine) return null;
+        return {
+            ...beforeCine,
+            colorEditor: {
+                ...beforeCine.colorEditor,
+                stops: beforeCine.colorEditor.stops.map((s) => ({ ...s })),
+            },
+        };
+    },
     setPetMipCine(active) {
         if (active && !beforeCine) enterPetMipCine();
         else if (!active && beforeCine) exitPetMipCine();
+    },
+    restorePetMipCineState(saved) {
+        beforeCine = saved
+            ? {
+                  ...saved,
+                  colorEditor: {
+                      ...saved.colorEditor,
+                      stops: saved.colorEditor.stops.map((s) => ({ ...s })),
+                  },
+              }
+            : undefined;
+        syncCinePresetButton();
     },
     setRenderMode(mode, opts) {
         setAndNotify(renderModeSelect, mode);
@@ -1618,11 +1639,15 @@ const commandHost: CommandHost = {
         }
     },
     setCropBox(opts) {
-        if (opts.reset) renderer.resetCrop();
-        const fits = opts.corners ? renderer.setCropCorners(opts.corners) : true;
+        // A box that doesn't fit must leave everything as it was.
+        if (opts.corners) {
+            if (!renderer.setCropCorners(opts.corners)) return false;
+        } else if (opts.reset) {
+            renderer.resetCrop();
+        }
         if (opts.showHandles !== undefined) setAndNotify(cropHandlesCheckbox, opts.showHandles);
-        if (opts.enabled !== undefined) setPaneTool('crop', opts.enabled && fits);
-        return fits;
+        if (opts.enabled !== undefined) setPaneTool('crop', opts.enabled);
+        return true;
     },
     setClipPlane(opts) {
         if (opts.reset) {
@@ -1686,9 +1711,11 @@ declare global {
             run: (command: CommandName | 'startTurntable', args?: Record<string, unknown>) => ReturnType<CommandApi['execute']>;
             batch: (calls: CommandCall[], options?: BatchOptions) => ReturnType<CommandApi['executeBatch']>;
             undo: () => ReturnType<CommandApi['undo']>;
+            describeStudy: () => ReturnType<CommandApi['describeStudy']>;
             describe: () => ReturnType<CommandApi['describeScene']>;
             presets: () => Array<{ id: string; name: string; description: string; requiresCt: boolean }>;
             history: () => ReturnType<CommandApi['getUndoStack']>;
+            undoDepth: () => number;
             clearHistory: () => void;
             commands: CommandName[];
             schemas: typeof COMMAND_SCHEMAS;
@@ -1700,6 +1727,7 @@ window.volrad = {
     run: (command, args) => commandApi.execute(command, args),
     batch: (calls, options) => commandApi.executeBatch(calls, options),
     undo: () => commandApi.undo(),
+    describeStudy: () => commandApi.describeStudy(),
     describe: () => commandApi.describeScene(),
     presets: () =>
         CLINICAL_PRESETS.map(({ id, name, description, requiresCt }) => ({
@@ -1709,6 +1737,7 @@ window.volrad = {
             requiresCt,
         })),
     history: () => commandApi.getUndoStack(),
+    undoDepth: () => commandApi.getUndoDepth(),
     clearHistory: () => commandApi.clearHistory(),
     commands: COMMAND_SCHEMAS.map((s) => s.name),
     schemas: COMMAND_SCHEMAS,

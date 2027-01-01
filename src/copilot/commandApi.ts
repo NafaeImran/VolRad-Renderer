@@ -14,6 +14,7 @@ import {
     findClinicalPreset,
     type ClinicalPreset,
 } from './presets.ts';
+import type { CommandHost, PetMipCineSavedState, UndoSnapshot } from './commandHost.ts';
 
 import type { RenderMode } from '../render/VolumeRenderer.ts';
 import type { MprOrientation } from '../render/MprView.ts';
@@ -33,6 +34,9 @@ import type { SlabMode } from '../Tools/thick_slab.ts';
 // ---------------------------------------------------------------------------
 
 export type CommandName =
+    // Read / inspection
+    | 'describeStudy'
+    | 'describeScene'
     // Display & fusion
     | 'setRenderMode'
     | 'setSuvWindow'
@@ -55,10 +59,9 @@ export type CommandName =
     | 'removeIsosurface'
     | 'setGradientOpacity'
     | 'setThickSlab'
-    // Session & inspection
+    // Session
     | 'applySavedPreset'
-    | 'undo'
-    | 'describeScene';
+    | 'undo';
 
 export type CropRegionName =
     | 'full'
@@ -78,13 +81,37 @@ export interface CommandCall {
     args?: Record<string, unknown>;
 }
 
+/** Compact post-mutation scene snapshot returned on every CommandResult for LLM self-verification. */
+export interface SceneSummary {
+    renderMode: RenderMode;
+    layout: StageLayout;
+    showPet: boolean;
+    showCt: boolean;
+    petBlend: number;
+    petRange: [number, number];
+    petUnits: ScalarUnits;
+    petColormap: string;
+    ctPreset: string | null;
+    ctWindow: number | null;
+    ctLevel: number | null;
+    thresholdEnabled: boolean;
+    isosurfaceCount: number;
+    turntablePlaying: boolean;
+    petMipCine: boolean;
+    undoDepth: number;
+}
+
 export interface CommandResult<T = unknown> {
     ok: boolean;
     command: CommandName;
-    summary: string;
+    /** Exact clamped/applied values (or read payload for describeStudy / describeScene). */
+    applied?: T;
     warnings: string[];
     error?: string;
-    data?: T;
+    /** Compact post-command scene state summary so an LLM can verify without an extra round-trip. */
+    sceneSummary?: SceneSummary;
+    /** Concise human-readable summary line. */
+    summary: string;
 }
 
 export interface BatchResult {
@@ -92,22 +119,17 @@ export interface BatchResult {
     results: CommandResult[];
     warnings: string[];
     error?: string;
+    /** 0-based index of the command that failed (present when ok is false). */
+    failedIndex?: number;
+    /** True when earlier mutations in the batch were atomically rolled back. */
+    rolledBack?: boolean;
     undoLabel?: string;
+    sceneSummary?: SceneSummary;
 }
 
 export interface BatchOptions {
-    /** Stop executing remaining commands on the first failure (default: true). */
-    stopOnError?: boolean;
     /** Optional label stored on the single batch undo snapshot. */
     label?: string;
-}
-
-export interface UndoSnapshot {
-    scene: SceneState;
-    turntablePlaying: boolean;
-    petMipCine: boolean;
-    label: string;
-    timestamp: number;
 }
 
 export interface CommandSchema {
@@ -118,29 +140,40 @@ export interface CommandSchema {
         type: 'object';
         properties: Record<string, Record<string, unknown>>;
         required?: string[];
-        additionalProperties?: boolean;
+        additionalProperties: false;
     };
 }
 
-export interface SceneDescription {
-    study: {
-        format: string;
-        pet: {
-            dimensions: Vec3;
-            spacingMm: Vec3;
-            units: ScalarUnits;
-            range: [number, number];
-            worldBoundsMm: number[];
-        };
-        ct: {
-            dimensions: Vec3;
-            spacingMm: Vec3;
-            units: ScalarUnits;
-            range: [number, number];
-            worldBoundsMm: number[];
-        } | null;
-        combinedWorldBoundsMm: number[];
+/** Static loaded-study context returned by `describeStudy`. */
+export interface StudyDescription {
+    format: string;
+    modalities: Array<'PT' | 'CT'>;
+    hasCt: boolean;
+    pet: {
+        dimensions: Vec3;
+        spacingMm: Vec3;
+        originMm: Vec3;
+        units: ScalarUnits;
+        isSuv: boolean;
+        range: [number, number];
+        worldBoundsMm: number[];
     };
+    ct: {
+        dimensions: Vec3;
+        spacingMm: Vec3;
+        originMm: Vec3;
+        units: ScalarUnits;
+        range: [number, number];
+        worldBoundsMm: number[];
+    } | null;
+    combinedWorldBoundsMm: number[];
+    sliceAxes: Record<MprOrientation, { count: number; stepMm: number; minMm: number; maxMm: number }>;
+    availablePresetIds: readonly string[];
+    availablePresets: readonly string[];
+}
+
+/** Current mutable visualization state returned by `describeScene`. */
+export interface SceneDescription {
     view: {
         renderMode: RenderMode;
         shading: boolean;
@@ -192,77 +225,23 @@ export interface SceneDescription {
     }>;
     overlays: SceneState['overlays'];
     undoDepth: number;
-    availablePresets: readonly string[];
-}
-
-/**
- * Narrow interface connecting the pure, testable Command API to the app UI/renderer.
- * Implemented in `src/main.ts` to keep panels, 2D MPR views, and Pipeline Inspector in sync,
- * and mocked in pure Node unit tests (`src/copilot/commandApiTest.ts`).
- */
-export interface CommandHost {
-    getStudy(): VolumeStudy | undefined;
-    captureSceneState(study: VolumeStudy): SceneState;
-    applySceneState(state: PartialSceneState, study: VolumeStudy): string[];
-    applyIsosurfaces(surfaces: SavedIsosurface[], study: VolumeStudy, sameUnits: boolean): Promise<string[]>;
-    isTurntablePlaying(): boolean;
-    setTurntable(state: Partial<TurntableState>): void;
-    isPetMipCineActive(): boolean;
-    setPetMipCine(active: boolean): void;
-    setRenderMode(mode: RenderMode, opts?: { shading?: boolean; airThreshold?: number }): void;
-    setSuvWindow(opts: { fullRange?: boolean; range?: [number, number] }): void;
-    setSuvThreshold(opts: { enabled: boolean; mode?: ThresholdMode; value?: number }): void;
-    applyCtPreset(presetName: string): void;
-    setCtWindow(window: number, level: number): void;
-    setFusion(petBlend: number): void;
-    showModality(opts: { pet?: boolean; ct?: boolean }): void;
-    setPetColormap(name: string, opts?: { invert?: boolean; logScale?: boolean }): void;
-    setCameraView(opts: { view?: CameraView | 'reset'; rollDeg?: number; parallelProjection?: boolean }): void;
-    setLayout(layout: StageLayout, crosshairs?: boolean): void;
-    getSlicePoint(): Vec3;
-    goToSlicePoint(point: Vec3): void;
-    setQuality(opts: {
-        sampleDistanceFactor?: number;
-        jittering?: boolean;
-        autoAdjust?: boolean;
-        shading?: boolean;
-        lighting?: Partial<LightingState>;
-    }): void;
-    setCropBox(opts: { enabled?: boolean; corners?: [Vec3, Vec3]; showHandles?: boolean; reset?: boolean }): boolean;
-    setClipPlane(opts: {
-        enabled?: boolean;
-        origin?: Vec3;
-        normal?: Vec3;
-        flipped?: boolean;
-        showHandle?: boolean;
-        reset?: boolean;
-    }): void;
-    listIsosurfaces(): readonly IsoContour[];
-    addIsosurface(
-        channel: IsoChannel,
-        value: number,
-        style?: { color?: string; opacity?: number; representation?: IsoRepresentation; visible?: boolean }
-    ): Promise<IsoContour | null>;
-    removeIsosurface(id: number): void;
-    clearIsosurfaces(): void;
-    setGradientOpacity(opts: Partial<GradientOpacityState>): void;
-    setThickSlab(opts: { thickness: number; mode?: SlabMode }): void;
-    syncUI(): void;
-    batchRender(fn: () => void): void;
 }
 
 export interface CommandApi {
     execute(command: CommandName | 'startTurntable', args?: Record<string, unknown>): Promise<CommandResult>;
+    executeCommand(command: CommandName | 'startTurntable', args?: Record<string, unknown>): Promise<CommandResult>;
     executeBatch(calls: CommandCall[], options?: BatchOptions): Promise<BatchResult>;
     undo(): Promise<CommandResult>;
+    describeStudy(): Promise<CommandResult<StudyDescription>>;
     describeScene(): Promise<CommandResult<SceneDescription>>;
     getUndoStack(): readonly Pick<UndoSnapshot, 'label' | 'timestamp'>[];
+    getUndoDepth(): number;
     clearHistory(): void;
     readonly schemas: readonly CommandSchema[];
 }
 
 // ---------------------------------------------------------------------------
-// Constants & Limits
+// Constants & Limits (kept strictly aligned with UI sliders in index.html)
 // ---------------------------------------------------------------------------
 
 const VALID_RENDER_MODES: readonly RenderMode[] = ['Composite', 'MIP', 'MinIP', 'Average', 'Additive'];
@@ -294,8 +273,12 @@ const CT_PRESET_NAMES: readonly string[] = CT_WL_PRESETS.map((p) => p.name);
 const SAMPLE_DISTANCE_RANGE: readonly [number, number] = [0.25, 2];
 const TURNTABLE_SPEED_RANGE: readonly [number, number] = [5, 180];
 const MAX_SLAB_MM = 50;
+// Match index.html sliders (#ct-window 1..4000, #ct-level -1000..1000, #grad-op-min 0..50, #grad-op-max 1..100)
 const CT_WINDOW_RANGE: readonly [number, number] = [1, 4000];
-const CT_LEVEL_RANGE: readonly [number, number] = [-1024, 3071];
+const CT_LEVEL_RANGE: readonly [number, number] = [-1000, 1000];
+const GRAD_MIN_PCT_RANGE: readonly [number, number] = [0, 50];
+const GRAD_MAX_PCT_RANGE: readonly [number, number] = [1, 100];
+const LIGHTING_KEYS = new Set(['ambient', 'diffuse', 'specular', 'specularPower']);
 const MAX_UNDO_DEPTH = 50;
 
 const ORIENTATION_AXIS: Record<MprOrientation, 0 | 1 | 2> = {
@@ -432,6 +415,28 @@ const CROP_REGION_FRACTIONS: Record<CropRegionName, [Vec3, Vec3]> = {
 
 export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
     {
+        name: 'describeStudy',
+        description:
+            'Inspect static loaded-study metadata: present modalities (PET, optional CT), PET scalar range and units (SUVbw vs fallback), CT HU range, LPS volume bounds in mm, voxel spacing, slice axis counts, and available preset IDs.',
+        mutates: false,
+        parameters: {
+            type: 'object',
+            properties: {},
+            additionalProperties: false,
+        },
+    },
+    {
+        name: 'describeScene',
+        description:
+            'Inspect current mutable visualization state: render mode, layout, camera projection, SUV window/threshold, CT window/preset, fusion weight, active crops/clips/isosurface IDs, current slice indices (A/C/S), turntable/cine state, and undo depth.',
+        mutates: false,
+        parameters: {
+            type: 'object',
+            properties: {},
+            additionalProperties: false,
+        },
+    },
+    {
         name: 'setRenderMode',
         description: 'Set the 3D volume ray-casting blend mode, optional shading (Composite only), and optional air threshold (MinIP/Average/Additive).',
         mutates: true,
@@ -448,7 +453,7 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
     },
     {
         name: 'setSuvWindow',
-        description: 'Set the PET display window [min, max] in clinical units (SUVbw when available) or reset to the full scan range.',
+        description: 'Set the PET display window [min, max] in clinical units (SUVbw when available, or actual PET units with a warning) or reset to the full scan range.',
         mutates: true,
         parameters: {
             type: 'object',
@@ -462,15 +467,14 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
     },
     {
         name: 'setSuvThreshold',
-        description: 'Enable or disable PET hotspot thresholding in absolute SUVbw or relative % of SUVmax.',
+        description: 'Enable or disable PET hotspot thresholding in absolute PET units (SUVbw, or fallback units with warning) or relative % of scan max.',
         mutates: true,
         parameters: {
             type: 'object',
             properties: {
                 enabled: { type: 'boolean', description: 'Whether PET thresholding is active.' },
-                mode: { type: 'string', enum: ['absolute', 'relative'], description: 'Absolute PET units (SUVbw) or relative % of scan max.' },
-                value: { type: 'number', description: 'Cutoff value (SUVbw for absolute, 0–100% for relative).' },
-                allowNonSuv: { type: 'boolean', description: 'Allow absolute thresholding on non-SUV scans (e.g. Bq/ml or counts).' },
+                mode: { type: 'string', enum: ['absolute', 'relative'], description: 'Absolute PET units or relative % of scan max.' },
+                value: { type: 'number', description: 'Cutoff value (PET units for absolute, 0–100% for relative).' },
             },
             required: ['enabled'],
             additionalProperties: false,
@@ -491,13 +495,13 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
     },
     {
         name: 'setCtWindow',
-        description: 'Set custom CT Window width and Level center in Hounsfield Units (HU).',
+        description: 'Set custom CT Window width (1–4000 HU) and Level center (-1000–1000 HU).',
         mutates: true,
         parameters: {
             type: 'object',
             properties: {
                 window: { type: 'number', minimum: 1, maximum: 4000, description: 'CT window width in HU.' },
-                level: { type: 'number', minimum: -1024, maximum: 3071, description: 'CT window level (center) in HU.' },
+                level: { type: 'number', minimum: -1000, maximum: 1000, description: 'CT window level (center) in HU.' },
             },
             required: ['window', 'level'],
             additionalProperties: false,
@@ -680,12 +684,11 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
             type: 'object',
             properties: {
                 channel: { type: 'string', enum: [...VALID_ISO_CHANNELS], description: 'Volume channel to contour.' },
-                value: { type: 'number', description: 'Iso-value in clinical units (SUVbw for PET, HU for CT).' },
+                value: { type: 'number', description: 'Iso-value in clinical units (PET units or HU for CT).' },
                 color: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', description: 'Optional #rrggbb surface color.' },
                 opacity: { type: 'number', minimum: 0.05, maximum: 1, description: 'Optional surface opacity (0.05–1).' },
                 representation: { type: 'string', enum: [...VALID_ISO_REPS], description: 'Solid surface or wireframe.' },
                 visible: { type: 'boolean', description: 'Initial visibility (default: true).' },
-                allowNonSuv: { type: 'boolean', description: 'Suppress error when contouring non-SUV PET volumes.' },
             },
             required: ['channel', 'value'],
             additionalProperties: false,
@@ -693,7 +696,7 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
     },
     {
         name: 'removeIsosurface',
-        description: 'Remove one or all 3D isosurfaces by id (from describeScene), by channel + value, or all: true.',
+        description: 'Remove one or all 3D isosurfaces by id (from describeScene), by channel + optional value, or all: true.',
         mutates: true,
         parameters: {
             type: 'object',
@@ -701,7 +704,7 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
                 id: { type: 'integer', minimum: 1, description: 'Surface ID returned by addIsosurface or describeScene.' },
                 all: { type: 'boolean', description: 'If true, remove all isosurfaces.' },
                 channel: { type: 'string', enum: [...VALID_ISO_CHANNELS], description: 'Optional channel filter.' },
-                value: { type: 'number', description: 'Optional iso-value to match when id is omitted.' },
+                value: { type: 'number', description: 'Optional iso-value to match when removing by channel.' },
             },
             additionalProperties: false,
         },
@@ -715,8 +718,8 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
             properties: {
                 enabled: { type: 'boolean', description: 'Enable or disable gradient opacity modulation.' },
                 target: { type: 'string', enum: [...VALID_GRADIENT_TARGETS], description: 'Which channel(s) to modulate.' },
-                minGradPct: { type: 'number', minimum: 0, maximum: 100, description: 'Lower gradient threshold (% of scalar span).' },
-                maxGradPct: { type: 'number', minimum: 0, maximum: 100, description: 'Upper gradient threshold (% of scalar span).' },
+                minGradPct: { type: 'number', minimum: 0, maximum: 50, description: 'Lower gradient threshold (0–50% of scalar span).' },
+                maxGradPct: { type: 'number', minimum: 1, maximum: 100, description: 'Upper gradient threshold (1–100% of scalar span).' },
                 minOpacity: { type: 'number', minimum: 0, maximum: 1, description: 'Opacity multiplier for low-gradient interiors (0–1).' },
             },
             required: ['enabled'],
@@ -744,7 +747,7 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
         parameters: {
             type: 'object',
             properties: {
-                preset: { type: 'string', enum: [...CLINICAL_PRESET_NAMES], description: 'Curated clinical preset name or alias.' },
+                preset: { type: 'string', enum: [...CLINICAL_PRESET_NAMES], description: 'Curated clinical preset name, id, or alias.' },
             },
             required: ['preset'],
             additionalProperties: false,
@@ -760,17 +763,9 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
             additionalProperties: false,
         },
     },
-    {
-        name: 'describeScene',
-        description: 'Inspect the loaded study geometry, units, scalar ranges, active filters, isosurface IDs, layout, and undo depth.',
-        mutates: false,
-        parameters: {
-            type: 'object',
-            properties: {},
-            additionalProperties: false,
-        },
-    },
 ];
+
+const SCHEMA_MAP = new Map<CommandName, CommandSchema>(COMMAND_SCHEMAS.map((s) => [s.name, s]));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -778,6 +773,10 @@ export const COMMAND_SCHEMAS: readonly CommandSchema[] = [
 
 function fmt(n: number, digits = 2): string {
     return Number(n.toFixed(digits)).toString();
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 function isFiniteNumber(v: unknown): v is number {
@@ -805,6 +804,15 @@ function clampWithWarning(
         return max;
     }
     return value;
+}
+
+function validateAllowedKeys(schema: CommandSchema, args: Record<string, unknown>): string | null {
+    const allowed = Object.keys(schema.parameters.properties);
+    const allowedSet = new Set(allowed);
+    const unknown = Object.keys(args).filter((k) => !allowedSet.has(k));
+    if (unknown.length === 0) return null;
+    const validMsg = allowed.length > 0 ? `Valid parameters: ${allowed.join(', ')}.` : 'This command takes no parameters.';
+    return `Unknown parameter(s) for ${schema.name}: ${unknown.join(', ')}. ${validMsg}`;
 }
 
 function stepAlongAxis(g: VolumeGeometry, axis: number): number {
@@ -864,6 +872,11 @@ function sameIsosurfaces(a: readonly SavedIsosurface[], b: readonly SavedIsosurf
 
 function cloneSceneState(state: SceneState): SceneState {
     return JSON.parse(JSON.stringify(state)) as SceneState;
+}
+
+function cloneCineState(saved: PetMipCineSavedState | null): PetMipCineSavedState | null {
+    if (!saved) return null;
+    return JSON.parse(JSON.stringify(saved)) as PetMipCineSavedState;
 }
 
 function resolveRenderMode(raw: unknown): RenderMode | undefined {
@@ -932,14 +945,6 @@ function normalizeCommandName(raw: CommandName | 'startTurntable'): CommandName 
     return raw;
 }
 
-function fail(command: CommandName, error: string, warnings: string[] = []): CommandResult {
-    return { ok: false, command, summary: error, warnings, error };
-}
-
-function succeed<T>(command: CommandName, summary: string, warnings: string[] = [], data?: T): CommandResult<T> {
-    return { ok: true, command, summary, warnings, ...(data !== undefined && { data }) };
-}
-
 function adaptPresetForStudy(
     preset: ClinicalPreset,
     study: VolumeStudy,
@@ -964,7 +969,7 @@ function adaptPresetForStudy(
     const [petLo, petHi] = study.pet.range;
     if (preset.usesSuvScale && study.pet.units !== 'SUVbw') {
         warnings.push(
-            `Preset "${preset.name}" specifies SUVbw levels, but this scan is in ${study.pet.units}; used full PET range and skipped absolute SUV cutoffs.`
+            `Preset "${preset.name}" specifies SUVbw levels, but this scan is in ${study.pet.units}; used full PET range and adapted threshold.`
         );
         if (state.pet) {
             state.pet.fullRange = true;
@@ -1012,18 +1017,117 @@ export function createCommandApi(host: CommandHost): CommandApi {
         return {
             scene: cloneSceneState(host.captureSceneState(study)),
             turntablePlaying: host.isTurntablePlaying(),
-            petMipCine: host.isPetMipCineActive(),
+            petMipCineState: cloneCineState(host.getPetMipCineState()),
             label,
             timestamp: Date.now(),
+        };
+    }
+
+    function buildSceneSummary(study: VolumeStudy): SceneSummary {
+        const state = host.captureSceneState(study);
+        const ctPresent = hasCT(study);
+        const ctPresetMatch =
+            ctPresent && state.ct
+                ? CT_WL_PRESETS.find((p) => p.window === state.ct!.window && p.level === state.ct!.level)?.name ?? 'Custom'
+                : null;
+        return {
+            renderMode: state.view.renderMode,
+            layout: state.layout.layout,
+            showPet: state.channels.showPet,
+            showCt: ctPresent ? (state.channels.showCt ?? true) : false,
+            petBlend: state.channels.petBlend,
+            petRange: [...state.pet.range],
+            petUnits: study.pet.units,
+            petColormap: state.pet.colorMap.presetName,
+            ctPreset: ctPresetMatch,
+            ctWindow: ctPresent && state.ct ? state.ct.window : null,
+            ctLevel: ctPresent && state.ct ? state.ct.level : null,
+            thresholdEnabled: state.threshold.enabled,
+            isosurfaceCount: host.listIsosurfaces().length,
+            turntablePlaying: host.isTurntablePlaying(),
+            petMipCine: host.getPetMipCineState() !== null,
+            undoDepth: undoStack.length,
+        };
+    }
+
+    function fail(command: CommandName, error: string, warnings: string[] = [], study?: VolumeStudy): CommandResult {
+        return {
+            ok: false,
+            command,
+            warnings,
+            error,
+            summary: error,
+            ...(study && { sceneSummary: buildSceneSummary(study) }),
+        };
+    }
+
+    function succeed<T>(
+        command: CommandName,
+        summary: string,
+        applied: T,
+        warnings: string[],
+        study: VolumeStudy
+    ): CommandResult<T> {
+        return {
+            ok: true,
+            command,
+            applied,
+            warnings,
+            sceneSummary: buildSceneSummary(study),
+            summary,
+        };
+    }
+
+    function buildStudyDescription(study: VolumeStudy): StudyDescription {
+        const ctPresent = hasCT(study);
+        const petBounds = worldBounds(study.pet.geometry);
+        const ctBounds = ctPresent ? worldBounds(study.ct.geometry) : null;
+        const combined = combinedBounds(study);
+
+        const sliceAxes = {} as StudyDescription['sliceAxes'];
+        for (const orient of VALID_ORIENTATIONS) {
+            const info = sliceAxisInfo(study, orient);
+            sliceAxes[orient] = {
+                count: info.count,
+                stepMm: Number(info.step.toFixed(3)),
+                minMm: Number(info.minMm.toFixed(2)),
+                maxMm: Number(info.maxMm.toFixed(2)),
+            };
+        }
+
+        return {
+            format: study.source.format,
+            modalities: ctPresent ? ['PT', 'CT'] : ['PT'],
+            hasCt: ctPresent,
+            pet: {
+                dimensions: [...study.pet.geometry.dimensions],
+                spacingMm: [...study.pet.geometry.spacing],
+                originMm: [...study.pet.geometry.origin],
+                units: study.pet.units,
+                isSuv: study.pet.units === 'SUVbw',
+                range: [...study.pet.range],
+                worldBoundsMm: petBounds,
+            },
+            ct: ctPresent
+                ? {
+                      dimensions: [...study.ct.geometry.dimensions],
+                      spacingMm: [...study.ct.geometry.spacing],
+                      originMm: [...study.ct.geometry.origin],
+                      units: study.ct.units,
+                      range: [...study.ct.range],
+                      worldBoundsMm: ctBounds!,
+                  }
+                : null,
+            combinedWorldBoundsMm: combined,
+            sliceAxes,
+            availablePresetIds: CLINICAL_PRESETS.map((p) => p.id),
+            availablePresets: CLINICAL_PRESET_NAMES,
         };
     }
 
     function buildSceneDescription(study: VolumeStudy): SceneDescription {
         const state = host.captureSceneState(study);
         const ctPresent = hasCT(study);
-        const petBounds = worldBounds(study.pet.geometry);
-        const ctBounds = ctPresent ? worldBounds(study.ct.geometry) : null;
-        const combined = combinedBounds(study);
         const slicePoint = host.getSlicePoint();
 
         const slices = {} as SceneDescription['layout']['slices'];
@@ -1050,26 +1154,6 @@ export function createCommandApi(host: CommandHost): CommandApi {
                 : null;
 
         return {
-            study: {
-                format: study.source.format,
-                pet: {
-                    dimensions: [...study.pet.geometry.dimensions],
-                    spacingMm: [...study.pet.geometry.spacing],
-                    units: study.pet.units,
-                    range: [...study.pet.range],
-                    worldBoundsMm: petBounds,
-                },
-                ct: ctPresent
-                    ? {
-                          dimensions: [...study.ct.geometry.dimensions],
-                          spacingMm: [...study.ct.geometry.spacing],
-                          units: study.ct.units,
-                          range: [...study.ct.range],
-                          worldBoundsMm: ctBounds!,
-                      }
-                    : null,
-                combinedWorldBoundsMm: combined,
-            },
             view: {
                 renderMode: state.view.renderMode,
                 shading: state.view.shading,
@@ -1080,7 +1164,7 @@ export function createCommandApi(host: CommandHost): CommandApi {
                     speed: state.view.cineSpeed,
                     direction: state.view.cineDirection,
                 },
-                petMipCine: host.isPetMipCineActive(),
+                petMipCine: host.getPetMipCineState() !== null,
                 lighting: { ...state.lighting },
                 quality: { ...state.quality },
             },
@@ -1135,16 +1219,15 @@ export function createCommandApi(host: CommandHost): CommandApi {
             })),
             overlays: { ...state.overlays },
             undoDepth: undoStack.length,
-            availablePresets: CLINICAL_PRESET_NAMES,
         };
     }
 
-    async function runUndo(): Promise<CommandResult> {
-        const study = host.getStudy();
-        if (!study) return fail('undo', 'No study is loaded.');
-        const snapshot = undoStack.pop();
-        if (!snapshot) return fail('undo', 'Nothing to undo.');
-
+    /**
+     * Restore a captured UndoSnapshot faithfully (used by both `undo` and atomic batch rollback).
+     * Rebuilds isosurfaces only when the list changed, restores PET MIP cine bookmark without
+     * overwriting `beforeCine` or restarting paused playback, and restores exact turntable playing state.
+     */
+    async function restoreSnapshot(snapshot: UndoSnapshot, study: VolumeStudy): Promise<{ warnings: string[]; restoredIsosurfaces: boolean }> {
         const warnings: string[] = [];
         const current = host.captureSceneState(study);
         const surfacesChanged = !sameIsosurfaces(current.isosurfaces, snapshot.scene.isosurfaces);
@@ -1158,58 +1241,89 @@ export function createCommandApi(host: CommandHost): CommandApi {
             warnings.push(...(await host.applyIsosurfaces(snapshot.scene.isosurfaces, study, sameUnits)));
         }
 
-        // Restore turntable playback & PET MIP cine state omitted by applySceneState.
-        if (snapshot.petMipCine) {
-            host.setPetMipCine(true);
-        } else if (snapshot.turntablePlaying) {
-            host.setTurntable({ playing: true });
-        }
+        // Restore exact PET MIP cine bookmark (beforeCine) and turntable playing flag independently.
+        host.restorePetMipCineState(cloneCineState(snapshot.petMipCineState));
+        host.setTurntable({ playing: snapshot.turntablePlaying });
 
         host.syncUI();
-        return succeed('undo', `Undid "${snapshot.label}".`, warnings, {
-            restoredLabel: snapshot.label,
-            restoredIsosurfaces: surfacesChanged,
-            undoDepth: undoStack.length,
-        });
+        return { warnings, restoredIsosurfaces: surfacesChanged };
     }
 
+    async function runUndo(study: VolumeStudy): Promise<CommandResult> {
+        const snapshot = undoStack.pop();
+        if (!snapshot) return fail('undo', 'Nothing to undo.', [], study);
+
+        const { warnings, restoredIsosurfaces } = await restoreSnapshot(snapshot, study);
+        return succeed(
+            'undo',
+            `Undid "${snapshot.label}".`,
+            {
+                restoredLabel: snapshot.label,
+                restoredIsosurfaces,
+                undoDepth: undoStack.length,
+            },
+            warnings,
+            study
+        );
+    }
+
+    /**
+     * Validate → Clamp → Apply for a single command.
+     * Invariant: NO host mutation may happen before ALL parameter validation succeeds.
+     */
     async function runValidatedCommand(
         command: CommandName,
-        args: Record<string, unknown>,
+        rawArgs: unknown,
         study: VolumeStudy
     ): Promise<CommandResult> {
+        const schema = SCHEMA_MAP.get(command)!;
+        if (!isPlainObject(rawArgs)) {
+            return fail(command, 'Command arguments must be a JSON object.', [], study);
+        }
+        const keyErr = validateAllowedKeys(schema, rawArgs);
+        if (keyErr) return fail(command, keyErr, [], study);
+
+        const args = rawArgs;
         const warnings: string[] = [];
         const ctPresent = hasCT(study);
         const [petLo, petHi] = study.pet.range;
 
         switch (command) {
+            case 'describeStudy': {
+                const desc = buildStudyDescription(study);
+                const summary =
+                    `PET ${desc.pet.dimensions.join('×')} (${fmt(desc.pet.range[0], 1)}–${fmt(desc.pet.range[1], 1)} ${desc.pet.units})` +
+                    (desc.ct ? ` + CT ${desc.ct.dimensions.join('×')} (${fmt(desc.ct.range[0], 0)}–${fmt(desc.ct.range[1], 0)} ${desc.ct.units})` : ' (PET only)');
+                return succeed('describeStudy', summary, desc, warnings, study);
+            }
+
             case 'describeScene': {
                 const desc = buildSceneDescription(study);
                 const summary =
                     `${desc.view.renderMode} (${desc.layout.mode}) · PET ${fmt(desc.pet.displayRange[0], 1)}–${fmt(desc.pet.displayRange[1], 1)} ${desc.pet.units}` +
                     (desc.ct ? ` · CT ${desc.ct.preset} (W ${fmt(desc.ct.window, 0)}/L ${fmt(desc.ct.level, 0)})` : ' · PET only') +
                     ` · ${desc.isosurfaces.length} isosurface(s)`;
-                return succeed('describeScene', summary, warnings, desc);
+                return succeed('describeScene', summary, desc, warnings, study);
             }
 
             case 'undo':
-                return runUndo();
+                return runUndo(study);
 
             case 'setRenderMode': {
                 const mode = resolveRenderMode(args.mode);
                 if (!mode) {
-                    return fail('setRenderMode', `Invalid render mode "${String(args.mode)}". Valid modes: ${VALID_RENDER_MODES.join(', ')}.`);
+                    return fail('setRenderMode', `Invalid render mode "${String(args.mode)}". Valid modes: ${VALID_RENDER_MODES.join(', ')}.`, [], study);
                 }
                 const opts: { shading?: boolean; airThreshold?: number } = {};
                 if (args.shading !== undefined) {
-                    if (typeof args.shading !== 'boolean') return fail('setRenderMode', 'Parameter "shading" must be a boolean.');
+                    if (typeof args.shading !== 'boolean') return fail('setRenderMode', 'Parameter "shading" must be a boolean.', [], study);
                     if (mode !== 'Composite') {
                         warnings.push(`Shading has no effect in ${mode} mode (applies to Composite only).`);
                     }
                     opts.shading = args.shading;
                 }
                 if (args.airThreshold !== undefined) {
-                    if (!isFiniteNumber(args.airThreshold)) return fail('setRenderMode', 'Parameter "airThreshold" must be a finite number.');
+                    if (!isFiniteNumber(args.airThreshold)) return fail('setRenderMode', 'Parameter "airThreshold" must be a finite number.', [], study);
                     if (!AIR_SKIPPING_MODES.has(mode)) {
                         warnings.push(`airThreshold is ignored in ${mode} mode (used only in MinIP, Average, and Additive).`);
                     }
@@ -1217,90 +1331,99 @@ export function createCommandApi(host: CommandHost): CommandApi {
                 }
                 host.setRenderMode(mode, opts);
                 host.syncUI();
-                return succeed('setRenderMode', `Set render mode to ${mode}.`, warnings, { mode, ...opts });
+                return succeed('setRenderMode', `Set render mode to ${mode}.`, { mode, ...opts }, warnings, study);
             }
 
             case 'setSuvWindow': {
+                if (args.fullRange !== undefined && typeof args.fullRange !== 'boolean') {
+                    return fail('setSuvWindow', 'Parameter "fullRange" must be a boolean.', [], study);
+                }
                 if (args.fullRange === true) {
                     host.setSuvWindow({ fullRange: true });
                     host.syncUI();
-                    return succeed('setSuvWindow', `Reset PET display window to full range (${fmt(petLo)}–${fmt(petHi)} ${study.pet.units}).`, warnings, {
-                        fullRange: true,
-                        range: [petLo, petHi],
-                    });
+                    return succeed(
+                        'setSuvWindow',
+                        `Reset PET display window to full range (${fmt(petLo)}–${fmt(petHi)} ${study.pet.units}).`,
+                        { fullRange: true, range: [petLo, petHi] as [number, number], units: study.pet.units },
+                        warnings,
+                        study
+                    );
+                }
+                if (args.min === undefined && args.max === undefined) {
+                    return fail('setSuvWindow', 'Provide "min" and/or "max", or set fullRange: true.', [], study);
                 }
                 const current = host.captureSceneState(study).pet.range;
                 const rawMin = args.min !== undefined ? args.min : current[0];
                 const rawMax = args.max !== undefined ? args.max : current[1];
                 if (!isFiniteNumber(rawMin) || !isFiniteNumber(rawMax)) {
-                    return fail('setSuvWindow', 'Parameters "min" and "max" must be finite numbers (or set fullRange: true).');
+                    return fail('setSuvWindow', 'Parameters "min" and "max" must be finite numbers (or set fullRange: true).', [], study);
                 }
                 if (rawMin >= rawMax) {
-                    return fail('setSuvWindow', `PET window min (${fmt(rawMin)}) must be strictly less than max (${fmt(rawMax)}).`);
+                    return fail('setSuvWindow', `PET window min (${fmt(rawMin)}) must be strictly less than max (${fmt(rawMax)}).`, [], study);
                 }
                 if (study.pet.units !== 'SUVbw') {
-                    warnings.push(`This PET scan is in ${study.pet.units} (not SUVbw); window values were applied in ${study.pet.units}.`);
+                    warnings.push(`This PET scan is in ${study.pet.units} (not SUVbw); applied display window in ${study.pet.units}.`);
                 }
                 const minStep = Math.min(0.01, Math.max(1e-4, (petHi - petLo) * 0.001));
                 const min = clampWithWarning(rawMin, petLo, Math.max(petLo, petHi - minStep), 'PET min', ` ${study.pet.units}`, warnings);
                 const max = clampWithWarning(rawMax, Math.min(petHi, min + minStep), petHi, 'PET max', ` ${study.pet.units}`, warnings);
                 host.setSuvWindow({ range: [min, max] });
                 host.syncUI();
-                return succeed('setSuvWindow', `Set PET display window to ${fmt(min)}–${fmt(max)} ${study.pet.units}.`, warnings, {
-                    range: [min, max],
-                    units: study.pet.units,
-                });
+                return succeed(
+                    'setSuvWindow',
+                    `Set PET display window to ${fmt(min)}–${fmt(max)} ${study.pet.units}.`,
+                    { fullRange: false, range: [min, max] as [number, number], units: study.pet.units },
+                    warnings,
+                    study
+                );
             }
 
             case 'setSuvThreshold': {
                 if (typeof args.enabled !== 'boolean') {
-                    return fail('setSuvThreshold', 'Parameter "enabled" must be a boolean.');
+                    return fail('setSuvThreshold', 'Parameter "enabled" must be a boolean.', [], study);
+                }
+                if (args.mode !== undefined && args.mode !== 'absolute' && args.mode !== 'relative') {
+                    return fail('setSuvThreshold', `Invalid threshold mode "${String(args.mode)}". Valid modes: absolute, relative.`, [], study);
+                }
+                if (args.value !== undefined && !isFiniteNumber(args.value)) {
+                    return fail('setSuvThreshold', 'Parameter "value" must be a finite number.', [], study);
                 }
                 if (!args.enabled) {
                     host.setSuvThreshold({ enabled: false });
                     host.syncUI();
-                    return succeed('setSuvThreshold', 'Disabled PET SUV threshold.', warnings, { enabled: false });
+                    return succeed('setSuvThreshold', 'Disabled PET SUV threshold.', { enabled: false }, warnings, study);
                 }
                 const current = host.captureSceneState(study).threshold;
-                const mode: ThresholdMode =
-                    args.mode === 'relative' || args.mode === 'absolute'
-                        ? args.mode
-                        : args.mode !== undefined
-                          ? (undefined as unknown as ThresholdMode)
-                          : current.mode;
-                if (!mode) {
-                    return fail('setSuvThreshold', `Invalid threshold mode "${String(args.mode)}". Valid modes: absolute, relative.`);
-                }
-                if (mode === 'absolute' && study.pet.units !== 'SUVbw' && args.allowNonSuv !== true) {
-                    return fail(
-                        'setSuvThreshold',
-                        `Cannot apply absolute SUV threshold: this PET scan is in ${study.pet.units}, not SUVbw. Use mode: "relative" (% of max) or pass allowNonSuv: true.`
-                    );
-                }
-                const rawValue = args.value !== undefined ? args.value : current.value;
-                if (!isFiniteNumber(rawValue)) {
-                    return fail('setSuvThreshold', 'Parameter "value" must be a finite number.');
-                }
+                const mode: ThresholdMode = (args.mode as ThresholdMode | undefined) ?? current.mode;
+                const rawValue = (args.value as number | undefined) ?? current.value;
                 let value: number;
                 if (mode === 'relative') {
                     value = clampWithWarning(rawValue, 0, 100, 'Relative PET threshold', '%', warnings);
                 } else {
                     if (study.pet.units !== 'SUVbw') {
-                        warnings.push(`Applied absolute threshold in ${study.pet.units} (scan is not in SUVbw).`);
+                        warnings.push(
+                            `This PET scan is in ${study.pet.units} (not SUVbw); applied absolute threshold against the scan's ${study.pet.units} range (consider mode: "relative" for % of max).`
+                        );
                     }
                     value = clampWithWarning(rawValue, Math.max(0, petLo), petHi, 'PET threshold', ` ${study.pet.units}`, warnings);
                 }
                 host.setSuvThreshold({ enabled: true, mode, value });
                 host.syncUI();
                 const desc = mode === 'relative' ? `${fmt(value, 1)}% of max` : `≥ ${fmt(value)} ${study.pet.units}`;
-                return succeed('setSuvThreshold', `Enabled PET threshold (${desc}).`, warnings, { enabled: true, mode, value });
+                return succeed(
+                    'setSuvThreshold',
+                    `Enabled PET threshold (${desc}).`,
+                    { enabled: true, mode, value, units: mode === 'relative' ? '%' : study.pet.units },
+                    warnings,
+                    study
+                );
             }
 
             case 'applyCtPreset': {
-                if (!ctPresent) return fail('applyCtPreset', 'This study has no CT channel.');
+                if (!ctPresent) return fail('applyCtPreset', 'This study has no CT channel.', [], study);
                 const presetName = resolveCtPreset(args.preset);
                 if (!presetName) {
-                    return fail('applyCtPreset', `Unknown CT preset "${String(args.preset)}". Valid presets: ${CT_PRESET_NAMES.join(', ')}.`);
+                    return fail('applyCtPreset', `Unknown CT preset "${String(args.preset)}". Valid presets: ${CT_PRESET_NAMES.join(', ')}.`, [], study);
                 }
                 const preset = CT_WL_PRESETS.find((p) => p.name === presetName)!;
                 host.applyCtPreset(presetName);
@@ -1308,30 +1431,33 @@ export function createCommandApi(host: CommandHost): CommandApi {
                 return succeed(
                     'applyCtPreset',
                     `Applied CT preset "${presetName}" (W ${preset.window} / L ${preset.level} HU).`,
+                    { preset: presetName, window: preset.window, level: preset.level },
                     warnings,
-                    { preset: presetName, window: preset.window, level: preset.level }
+                    study
                 );
             }
 
             case 'setCtWindow': {
-                if (!ctPresent) return fail('setCtWindow', 'This study has no CT channel.');
+                if (!ctPresent) return fail('setCtWindow', 'This study has no CT channel.', [], study);
                 if (!isFiniteNumber(args.window) || !isFiniteNumber(args.level)) {
-                    return fail('setCtWindow', 'Parameters "window" and "level" must be finite numbers in HU.');
+                    return fail('setCtWindow', 'Parameters "window" and "level" must be finite numbers in HU.', [], study);
                 }
-                const [ctLo, ctHi] = study.ct.range;
-                const maxW = Math.max(CT_WINDOW_RANGE[1], Math.ceil(ctHi - ctLo));
-                const minL = Math.min(CT_LEVEL_RANGE[0], Math.floor(ctLo));
-                const maxL = Math.max(CT_LEVEL_RANGE[1], Math.ceil(ctHi));
-                const window = clampWithWarning(args.window, CT_WINDOW_RANGE[0], maxW, 'CT window', ' HU', warnings);
-                const level = clampWithWarning(args.level, minL, maxL, 'CT level', ' HU', warnings);
+                const window = clampWithWarning(args.window, CT_WINDOW_RANGE[0], CT_WINDOW_RANGE[1], 'CT window', ' HU', warnings);
+                const level = clampWithWarning(args.level, CT_LEVEL_RANGE[0], CT_LEVEL_RANGE[1], 'CT level', ' HU', warnings);
                 host.setCtWindow(window, level);
                 host.syncUI();
-                return succeed('setCtWindow', `Set CT window/level to W ${fmt(window, 0)} / L ${fmt(level, 0)} HU.`, warnings, { window, level });
+                return succeed(
+                    'setCtWindow',
+                    `Set CT window/level to W ${fmt(window, 0)} / L ${fmt(level, 0)} HU.`,
+                    { window, level },
+                    warnings,
+                    study
+                );
             }
 
             case 'setFusion': {
                 if (!isFiniteNumber(args.petBlend)) {
-                    return fail('setFusion', 'Parameter "petBlend" must be a finite number in [0, 1].');
+                    return fail('setFusion', 'Parameter "petBlend" must be a finite number in [0, 1].', [], study);
                 }
                 if (!ctPresent) {
                     warnings.push('This study has no CT channel, so fusion blend has no visible effect.');
@@ -1342,135 +1468,150 @@ export function createCommandApi(host: CommandHost): CommandApi {
                 return succeed(
                     'setFusion',
                     `Set fusion blend to ${Math.round((1 - petBlend) * 100)}% CT / ${Math.round(petBlend * 100)}% PET.`,
+                    { petBlend },
                     warnings,
-                    { petBlend }
+                    study
                 );
             }
 
             case 'showModality': {
                 if (args.pet === undefined && args.ct === undefined) {
-                    return fail('showModality', 'Provide at least one of "pet" or "ct" (boolean).');
+                    return fail('showModality', 'Provide at least one of "pet" or "ct" (boolean).', [], study);
                 }
                 if (args.pet !== undefined && typeof args.pet !== 'boolean') {
-                    return fail('showModality', 'Parameter "pet" must be a boolean.');
+                    return fail('showModality', 'Parameter "pet" must be a boolean.', [], study);
                 }
                 if (args.ct !== undefined && typeof args.ct !== 'boolean') {
-                    return fail('showModality', 'Parameter "ct" must be a boolean.');
+                    return fail('showModality', 'Parameter "ct" must be a boolean.', [], study);
                 }
                 if (args.ct === true && !ctPresent) {
-                    return fail('showModality', 'Cannot show CT: this study has no CT channel.');
+                    return fail('showModality', 'Cannot show CT: this study has no CT channel.', [], study);
                 }
                 const current = host.captureSceneState(study).channels;
-                const nextPet = args.pet ?? current.showPet;
-                const nextCt = ctPresent ? (args.ct ?? current.showCt ?? true) : false;
+                const nextPet = (args.pet as boolean | undefined) ?? current.showPet;
+                const nextCt = ctPresent ? ((args.ct as boolean | undefined) ?? current.showCt ?? true) : false;
                 if (!nextPet && !nextCt) {
                     warnings.push('Both PET and CT are now hidden; the viewport will appear blank.');
                 }
                 host.showModality({
-                    ...(args.pet !== undefined && { pet: args.pet }),
-                    ...(ctPresent && args.ct !== undefined && { ct: args.ct }),
+                    ...(args.pet !== undefined && { pet: args.pet as boolean }),
+                    ...(ctPresent && args.ct !== undefined && { ct: args.ct as boolean }),
                 });
                 host.syncUI();
-                return succeed('showModality', `Modalities: PET ${nextPet ? 'shown' : 'hidden'}, CT ${nextCt ? 'shown' : 'hidden'}.`, warnings, {
-                    pet: nextPet,
-                    ct: nextCt,
-                });
+                return succeed(
+                    'showModality',
+                    `Modalities: PET ${nextPet ? 'shown' : 'hidden'}, CT ${nextCt ? 'shown' : 'hidden'}.`,
+                    { pet: nextPet, ct: nextCt },
+                    warnings,
+                    study
+                );
             }
 
             case 'setPetColormap': {
                 const name = resolvePetColormap(args.colormap);
                 if (!name) {
-                    return fail('setPetColormap', `Unknown PET colormap "${String(args.colormap)}". Valid colormaps: ${PET_COLORMAP_NAMES.join(', ')}.`);
+                    return fail('setPetColormap', `Unknown PET colormap "${String(args.colormap)}". Valid colormaps: ${PET_COLORMAP_NAMES.join(', ')}.`, [], study);
                 }
                 if (args.invert !== undefined && typeof args.invert !== 'boolean') {
-                    return fail('setPetColormap', 'Parameter "invert" must be a boolean.');
+                    return fail('setPetColormap', 'Parameter "invert" must be a boolean.', [], study);
                 }
                 if (args.logScale !== undefined && typeof args.logScale !== 'boolean') {
-                    return fail('setPetColormap', 'Parameter "logScale" must be a boolean.');
+                    return fail('setPetColormap', 'Parameter "logScale" must be a boolean.', [], study);
                 }
-                host.setPetColormap(name, {
-                    ...(args.invert !== undefined && { invert: args.invert }),
-                    ...(args.logScale !== undefined && { logScale: args.logScale }),
-                });
+                const prev = host.captureSceneState(study).pet.colorMap;
+                const invert = (args.invert as boolean | undefined) ?? prev.invert;
+                const logScale = (args.logScale as boolean | undefined) ?? prev.logScale;
+                host.setPetColormap(name, { invert, logScale });
                 host.syncUI();
-                return succeed('setPetColormap', `Set PET colormap to "${name}".`, warnings, {
-                    colormap: name,
-                    invert: args.invert,
-                    logScale: args.logScale,
-                });
+                return succeed(
+                    'setPetColormap',
+                    `Set PET colormap to "${name}".`,
+                    { colormap: name, invert, logScale },
+                    warnings,
+                    study
+                );
             }
 
             case 'setCameraView': {
                 if (args.view === undefined && args.rollDeg === undefined && args.parallelProjection === undefined) {
-                    return fail('setCameraView', 'Provide at least one of "view", "rollDeg", or "parallelProjection".');
+                    return fail('setCameraView', 'Provide at least one of "view", "rollDeg", or "parallelProjection".', [], study);
                 }
                 let view: CameraView | 'reset' | undefined;
                 if (args.view !== undefined) {
                     view = resolveCameraView(args.view);
                     if (!view) {
-                        return fail('setCameraView', `Invalid camera view "${String(args.view)}". Valid views: ${VALID_CAMERA_VIEWS.join(', ')}, reset.`);
+                        return fail('setCameraView', `Invalid camera view "${String(args.view)}". Valid views: ${VALID_CAMERA_VIEWS.join(', ')}, reset.`, [], study);
                     }
                 }
                 let rollDeg: number | undefined;
                 if (args.rollDeg !== undefined) {
-                    if (!isFiniteNumber(args.rollDeg)) return fail('setCameraView', 'Parameter "rollDeg" must be a finite number.');
+                    if (!isFiniteNumber(args.rollDeg)) return fail('setCameraView', 'Parameter "rollDeg" must be a finite number.', [], study);
                     rollDeg = clampWithWarning(args.rollDeg, -180, 180, 'rollDeg', '°', warnings);
                 }
                 if (args.parallelProjection !== undefined && typeof args.parallelProjection !== 'boolean') {
-                    return fail('setCameraView', 'Parameter "parallelProjection" must be a boolean.');
+                    return fail('setCameraView', 'Parameter "parallelProjection" must be a boolean.', [], study);
                 }
                 host.setCameraView({
                     ...(view !== undefined && { view }),
                     ...(rollDeg !== undefined && { rollDeg }),
-                    ...(args.parallelProjection !== undefined && { parallelProjection: args.parallelProjection }),
+                    ...(args.parallelProjection !== undefined && { parallelProjection: args.parallelProjection as boolean }),
                 });
                 host.syncUI();
-                return succeed('setCameraView', `Updated 3D camera${view ? ` (view: ${view})` : ''}.`, warnings, {
-                    view,
-                    rollDeg,
-                    parallelProjection: args.parallelProjection,
-                });
+                return succeed(
+                    'setCameraView',
+                    `Updated 3D camera${view ? ` (view: ${view})` : ''}.`,
+                    {
+                        ...(view !== undefined && { view }),
+                        ...(rollDeg !== undefined && { rollDeg }),
+                        ...(args.parallelProjection !== undefined && { parallelProjection: args.parallelProjection as boolean }),
+                    },
+                    warnings,
+                    study
+                );
             }
 
             case 'setLayout': {
                 const layout = resolveLayout(args.layout);
                 if (!layout) {
-                    return fail('setLayout', `Invalid layout "${String(args.layout)}". Valid layouts: 3d, quad.`);
+                    return fail('setLayout', `Invalid layout "${String(args.layout)}". Valid layouts: 3d, quad.`, [], study);
                 }
                 if (args.crosshairs !== undefined && typeof args.crosshairs !== 'boolean') {
-                    return fail('setLayout', 'Parameter "crosshairs" must be a boolean.');
+                    return fail('setLayout', 'Parameter "crosshairs" must be a boolean.', [], study);
                 }
                 if (args.crosshairs === true && layout === '3d') {
                     warnings.push('Crosshairs only appear in "quad" (2x2) layout.');
                 }
-                host.setLayout(layout, args.crosshairs);
+                host.setLayout(layout, args.crosshairs as boolean | undefined);
                 host.syncUI();
-                return succeed('setLayout', `Switched layout to ${layout === 'quad' ? '2x2 quad MPR + 3D' : '3D only'}.`, warnings, {
-                    layout,
-                    crosshairs: args.crosshairs,
-                });
+                return succeed(
+                    'setLayout',
+                    `Switched layout to ${layout === 'quad' ? '2x2 quad MPR + 3D' : '3D only'}.`,
+                    { layout, ...(args.crosshairs !== undefined && { crosshairs: args.crosshairs as boolean }) },
+                    warnings,
+                    study
+                );
             }
 
             case 'goToSlice': {
                 const orientation = resolveOrientation(args.orientation);
                 if (!orientation) {
-                    return fail('goToSlice', `Invalid orientation "${String(args.orientation)}". Valid orientations: ${VALID_ORIENTATIONS.join(', ')}.`);
+                    return fail('goToSlice', `Invalid orientation "${String(args.orientation)}". Valid orientations: ${VALID_ORIENTATIONS.join(', ')}.`, [], study);
                 }
                 const specified = [args.mm !== undefined, args.sliceIndex !== undefined, args.fraction !== undefined].filter(Boolean).length;
                 if (specified !== 1) {
-                    return fail('goToSlice', 'Provide exactly one of "mm", "sliceIndex", or "fraction".');
+                    return fail('goToSlice', 'Provide exactly one of "mm", "sliceIndex", or "fraction".', [], study);
                 }
                 const info = sliceAxisInfo(study, orientation);
                 let targetMm: number;
                 if (args.mm !== undefined) {
-                    if (!isFiniteNumber(args.mm)) return fail('goToSlice', 'Parameter "mm" must be a finite number.');
+                    if (!isFiniteNumber(args.mm)) return fail('goToSlice', 'Parameter "mm" must be a finite number.', [], study);
                     targetMm = clampWithWarning(args.mm, info.minMm, info.maxMm, `${orientation} position`, ' mm', warnings);
                 } else if (args.sliceIndex !== undefined) {
-                    if (!isFiniteNumber(args.sliceIndex)) return fail('goToSlice', 'Parameter "sliceIndex" must be an integer.');
+                    if (!isFiniteNumber(args.sliceIndex) || !Number.isInteger(args.sliceIndex)) return fail('goToSlice', 'Parameter "sliceIndex" must be an integer.', [], study);
                     const clampedIdx = Math.round(clampWithWarning(args.sliceIndex, 0, info.count - 1, `${orientation} sliceIndex`, '', warnings));
                     targetMm = info.minMm + clampedIdx * info.step;
                 } else {
-                    if (!isFiniteNumber(args.fraction)) return fail('goToSlice', 'Parameter "fraction" must be a finite number in [0, 1].');
+                    if (!isFiniteNumber(args.fraction)) return fail('goToSlice', 'Parameter "fraction" must be a finite number in [0, 1].', [], study);
                     const frac = clampWithWarning(args.fraction, 0, 1, `${orientation} fraction`, '', warnings);
                     targetMm = info.minMm + frac * (info.maxMm - info.minMm);
                 }
@@ -1491,8 +1632,9 @@ export function createCommandApi(host: CommandHost): CommandApi {
                 return succeed(
                     'goToSlice',
                     `Moved ${orientation} slice to ${fmt(targetMm, 1)} mm (slice ${resolvedIndex + 1}/${info.count}).`,
+                    { orientation, mm: targetMm, sliceIndex: resolvedIndex, count: info.count, slicePointMm: point },
                     warnings,
-                    { orientation, mm: targetMm, sliceIndex: resolvedIndex, count: info.count, slicePointMm: point }
+                    study
                 );
             }
 
@@ -1503,35 +1645,43 @@ export function createCommandApi(host: CommandHost): CommandApi {
                     args.direction === undefined &&
                     args.petMipCine === undefined
                 ) {
-                    return fail('setTurntable', 'Provide at least one of "playing", "speed", "direction", or "petMipCine".');
+                    return fail('setTurntable', 'Provide at least one of "playing", "speed", "direction", or "petMipCine".', [], study);
                 }
-                if (args.petMipCine !== undefined) {
-                    if (typeof args.petMipCine !== 'boolean') return fail('setTurntable', 'Parameter "petMipCine" must be a boolean.');
-                    host.setPetMipCine(args.petMipCine);
+                // Validate ALL parameters before any host mutation!
+                if (args.petMipCine !== undefined && typeof args.petMipCine !== 'boolean') {
+                    return fail('setTurntable', 'Parameter "petMipCine" must be a boolean.', [], study);
                 }
                 const patch: Partial<TurntableState> = {};
                 if (args.speed !== undefined) {
-                    if (!isFiniteNumber(args.speed)) return fail('setTurntable', 'Parameter "speed" must be a finite number.');
+                    if (!isFiniteNumber(args.speed)) return fail('setTurntable', 'Parameter "speed" must be a finite number.', [], study);
                     patch.speed = clampWithWarning(args.speed, TURNTABLE_SPEED_RANGE[0], TURNTABLE_SPEED_RANGE[1], 'Turntable speed', ' deg/s', warnings);
                 }
                 if (args.direction !== undefined) {
                     if (args.direction !== 1 && args.direction !== -1) {
-                        return fail('setTurntable', 'Parameter "direction" must be 1 (clockwise) or -1 (anticlockwise).');
+                        return fail('setTurntable', 'Parameter "direction" must be 1 (clockwise) or -1 (anticlockwise).', [], study);
                     }
                     patch.direction = args.direction as TurntableDirection;
                 }
                 if (args.playing !== undefined) {
-                    if (typeof args.playing !== 'boolean') return fail('setTurntable', 'Parameter "playing" must be a boolean.');
+                    if (typeof args.playing !== 'boolean') return fail('setTurntable', 'Parameter "playing" must be a boolean.', [], study);
                     patch.playing = args.playing;
+                }
+
+                // All inputs validated — now apply mutations.
+                if (args.petMipCine !== undefined) {
+                    host.setPetMipCine(args.petMipCine);
                 }
                 if (Object.keys(patch).length > 0) host.setTurntable(patch);
                 host.syncUI();
                 const playing = host.isTurntablePlaying();
-                return succeed('setTurntable', `Turntable ${playing ? 'playing' : 'paused'}.`, warnings, {
-                    playing,
-                    ...patch,
-                    petMipCine: host.isPetMipCineActive(),
-                });
+                const petMipCine = host.getPetMipCineState() !== null;
+                return succeed(
+                    'setTurntable',
+                    `Turntable ${playing ? 'playing' : 'paused'}.`,
+                    { playing, ...patch, petMipCine },
+                    warnings,
+                    study
+                );
             }
 
             case 'setQuality': {
@@ -1542,12 +1692,12 @@ export function createCommandApi(host: CommandHost): CommandApi {
                     args.shading === undefined &&
                     args.lighting === undefined
                 ) {
-                    return fail('setQuality', 'Provide at least one quality or lighting setting.');
+                    return fail('setQuality', 'Provide at least one quality or lighting setting.', [], study);
                 }
                 const opts: Parameters<CommandHost['setQuality']>[0] = {};
                 if (args.sampleDistanceFactor !== undefined) {
                     if (!isFiniteNumber(args.sampleDistanceFactor)) {
-                        return fail('setQuality', 'Parameter "sampleDistanceFactor" must be a finite number.');
+                        return fail('setQuality', 'Parameter "sampleDistanceFactor" must be a finite number.', [], study);
                     }
                     opts.sampleDistanceFactor = clampWithWarning(
                         args.sampleDistanceFactor,
@@ -1559,41 +1709,50 @@ export function createCommandApi(host: CommandHost): CommandApi {
                     );
                 }
                 if (args.jittering !== undefined) {
-                    if (typeof args.jittering !== 'boolean') return fail('setQuality', 'Parameter "jittering" must be a boolean.');
+                    if (typeof args.jittering !== 'boolean') return fail('setQuality', 'Parameter "jittering" must be a boolean.', [], study);
                     opts.jittering = args.jittering;
                 }
                 if (args.autoAdjust !== undefined) {
-                    if (typeof args.autoAdjust !== 'boolean') return fail('setQuality', 'Parameter "autoAdjust" must be a boolean.');
+                    if (typeof args.autoAdjust !== 'boolean') return fail('setQuality', 'Parameter "autoAdjust" must be a boolean.', [], study);
                     opts.autoAdjust = args.autoAdjust;
                 }
                 const currentMode = host.captureSceneState(study).view.renderMode;
                 if (args.shading !== undefined) {
-                    if (typeof args.shading !== 'boolean') return fail('setQuality', 'Parameter "shading" must be a boolean.');
+                    if (typeof args.shading !== 'boolean') return fail('setQuality', 'Parameter "shading" must be a boolean.', [], study);
                     if (currentMode !== 'Composite') warnings.push(`Shading has no effect in ${currentMode} mode.`);
                     opts.shading = args.shading;
                 }
                 if (args.lighting !== undefined) {
-                    if (typeof args.lighting !== 'object' || args.lighting === null || Array.isArray(args.lighting)) {
-                        return fail('setQuality', 'Parameter "lighting" must be an object.');
+                    if (!isPlainObject(args.lighting)) {
+                        return fail('setQuality', 'Parameter "lighting" must be an object.', [], study);
+                    }
+                    const badLightKeys = Object.keys(args.lighting).filter((k) => !LIGHTING_KEYS.has(k));
+                    if (badLightKeys.length > 0) {
+                        return fail(
+                            'setQuality',
+                            `Unknown lighting parameter(s): ${badLightKeys.join(', ')}. Valid lighting parameters: ambient, diffuse, specular, specularPower.`,
+                            [],
+                            study
+                        );
                     }
                     if (currentMode !== 'Composite') warnings.push(`Lighting has no effect in ${currentMode} mode.`);
-                    const raw = args.lighting as Record<string, unknown>;
+                    const raw = args.lighting;
                     const lighting: Partial<LightingState> = {};
                     for (const key of ['ambient', 'diffuse', 'specular'] as const) {
                         if (raw[key] !== undefined) {
-                            if (!isFiniteNumber(raw[key])) return fail('setQuality', `lighting.${key} must be a finite number.`);
+                            if (!isFiniteNumber(raw[key])) return fail('setQuality', `lighting.${key} must be a finite number.`, [], study);
                             lighting[key] = clampWithWarning(raw[key], 0, 1, `lighting.${key}`, '', warnings);
                         }
                     }
                     if (raw.specularPower !== undefined) {
-                        if (!isFiniteNumber(raw.specularPower)) return fail('setQuality', 'lighting.specularPower must be a finite number.');
+                        if (!isFiniteNumber(raw.specularPower)) return fail('setQuality', 'lighting.specularPower must be a finite number.', [], study);
                         lighting.specularPower = clampWithWarning(raw.specularPower, 1, 100, 'lighting.specularPower', '', warnings);
                     }
                     opts.lighting = lighting;
                 }
                 host.setQuality(opts);
                 host.syncUI();
-                return succeed('setQuality', 'Updated rendering quality / lighting settings.', warnings, opts);
+                return succeed('setQuality', 'Updated rendering quality / lighting settings.', opts, warnings, study);
             }
 
             case 'cropToBox': {
@@ -1604,19 +1763,28 @@ export function createCommandApi(host: CommandHost): CommandApi {
                     args.showHandles === undefined &&
                     args.reset === undefined
                 ) {
-                    return fail('cropToBox', 'Provide at least one of "enabled", "corners", "region", "showHandles", or "reset".');
+                    return fail('cropToBox', 'Provide at least one of "enabled", "corners", "region", "showHandles", or "reset".', [], study);
                 }
+                if (args.enabled !== undefined && typeof args.enabled !== 'boolean') {
+                    return fail('cropToBox', 'Parameter "enabled" must be a boolean.', [], study);
+                }
+                if (args.showHandles !== undefined && typeof args.showHandles !== 'boolean') {
+                    return fail('cropToBox', 'Parameter "showHandles" must be a boolean.', [], study);
+                }
+                if (args.reset !== undefined && typeof args.reset !== 'boolean') {
+                    return fail('cropToBox', 'Parameter "reset" must be a boolean.', [], study);
+                }
+                if (args.region !== undefined && args.corners !== undefined) {
+                    return fail('cropToBox', 'Provide either "corners" or "region", not both.', [], study);
+                }
+
                 const b = combinedBounds(study);
                 let corners: [Vec3, Vec3] | undefined;
-
-                if (args.region !== undefined && args.corners !== undefined) {
-                    return fail('cropToBox', 'Provide either "corners" or "region", not both.');
-                }
 
                 if (args.region !== undefined) {
                     const region = resolveCropRegion(args.region);
                     if (!region) {
-                        return fail('cropToBox', `Unknown crop region "${String(args.region)}". Valid regions: ${VALID_CROP_REGIONS.join(', ')}.`);
+                        return fail('cropToBox', `Unknown crop region "${String(args.region)}". Valid regions: ${VALID_CROP_REGIONS.join(', ')}.`, [], study);
                     }
                     const [fMin, fMax] = CROP_REGION_FRACTIONS[region];
                     corners = [
@@ -1638,17 +1806,18 @@ export function createCommandApi(host: CommandHost): CommandApi {
                     }
                 } else if (args.corners !== undefined) {
                     if (!Array.isArray(args.corners) || args.corners.length !== 2 || !isVec3(args.corners[0]) || !isVec3(args.corners[1])) {
-                        return fail('cropToBox', 'Parameter "corners" must be two 3D LPS points [[x1, y1, z1], [x2, y2, z2]].');
+                        return fail('cropToBox', 'Parameter "corners" must be two 3D LPS points [[x1, y1, z1], [x2, y2, z2]].', [], study);
                     }
                     const [c0, c1] = args.corners;
                     const lo: Vec3 = [Math.min(c0[0], c1[0]), Math.min(c0[1], c1[1]), Math.min(c0[2], c1[2])];
                     const hi: Vec3 = [Math.max(c0[0], c1[0]), Math.max(c0[1], c1[1]), Math.max(c0[2], c1[2])];
-                    // Reject if completely disjoint from study bounds.
                     for (let a = 0; a < 3; a++) {
                         if (hi[a] < b[2 * a] || lo[a] > b[2 * a + 1]) {
                             return fail(
                                 'cropToBox',
-                                `Crop box lies outside study bounds along ${['X', 'Y', 'Z'][a]} ([${fmt(b[2 * a], 1)}, ${fmt(b[2 * a + 1], 1)}] mm).`
+                                `Crop box lies outside study bounds along ${['X', 'Y', 'Z'][a]} ([${fmt(b[2 * a], 1)}, ${fmt(b[2 * a + 1], 1)}] mm).`,
+                                [],
+                                study
                             );
                         }
                     }
@@ -1659,37 +1828,31 @@ export function createCommandApi(host: CommandHost): CommandApi {
                         clampedLo[a] = clampWithWarning(lo[a], b[2 * a], b[2 * a + 1], `Crop ${axisName} min`, ' mm', warnings);
                         clampedHi[a] = clampWithWarning(hi[a], b[2 * a], b[2 * a + 1], `Crop ${axisName} max`, ' mm', warnings);
                         if (clampedHi[a] <= clampedLo[a]) {
-                            return fail('cropToBox', `Crop box has zero thickness along ${axisName} after clamping.`);
+                            return fail('cropToBox', `Crop box has zero thickness along ${axisName} after clamping.`, [], study);
                         }
                     }
                     corners = [clampedLo, clampedHi];
                 }
 
-                if (args.enabled !== undefined && typeof args.enabled !== 'boolean') {
-                    return fail('cropToBox', 'Parameter "enabled" must be a boolean.');
-                }
-                if (args.showHandles !== undefined && typeof args.showHandles !== 'boolean') {
-                    return fail('cropToBox', 'Parameter "showHandles" must be a boolean.');
-                }
-                if (args.reset !== undefined && typeof args.reset !== 'boolean') {
-                    return fail('cropToBox', 'Parameter "reset" must be a boolean.');
-                }
-
-                const enabled = args.enabled !== undefined ? args.enabled : corners !== undefined ? true : undefined;
+                const enabled = args.enabled !== undefined ? (args.enabled as boolean) : corners !== undefined ? true : undefined;
                 const fits = host.setCropBox({
                     ...(enabled !== undefined && { enabled }),
                     ...(corners !== undefined && { corners }),
-                    ...(args.showHandles !== undefined && { showHandles: args.showHandles }),
+                    ...(args.showHandles !== undefined && { showHandles: args.showHandles as boolean }),
                     ...(args.reset === true && { reset: true }),
                 });
                 if (!fits) {
-                    return fail('cropToBox', 'Crop box corners did not intersect the active volume.');
+                    return fail('cropToBox', 'Crop box corners did not intersect the active volume.', warnings, study);
                 }
                 host.syncUI();
-                return succeed('cropToBox', enabled === false ? 'Disabled 3D cropping box.' : 'Updated 3D cropping box.', warnings, {
-                    enabled,
-                    corners,
-                });
+                const cropState = host.captureSceneState(study).crop;
+                return succeed(
+                    'cropToBox',
+                    cropState.enabled ? 'Updated 3D cropping box.' : 'Disabled 3D cropping box.',
+                    { enabled: cropState.enabled, corners: cropState.corners, showHandles: cropState.showHandles },
+                    warnings,
+                    study
+                );
             }
 
             case 'clipAlongAxis': {
@@ -1702,10 +1865,22 @@ export function createCommandApi(host: CommandHost): CommandApi {
                     args.showHandle === undefined &&
                     args.reset === undefined
                 ) {
-                    return fail('clipAlongAxis', 'Provide at least one clipping plane parameter.');
+                    return fail('clipAlongAxis', 'Provide at least one clipping plane parameter.', [], study);
+                }
+                if (args.enabled !== undefined && typeof args.enabled !== 'boolean') {
+                    return fail('clipAlongAxis', 'Parameter "enabled" must be a boolean.', [], study);
+                }
+                if (args.flipped !== undefined && typeof args.flipped !== 'boolean') {
+                    return fail('clipAlongAxis', 'Parameter "flipped" must be a boolean.', [], study);
+                }
+                if (args.showHandle !== undefined && typeof args.showHandle !== 'boolean') {
+                    return fail('clipAlongAxis', 'Parameter "showHandle" must be a boolean.', [], study);
+                }
+                if (args.reset !== undefined && typeof args.reset !== 'boolean') {
+                    return fail('clipAlongAxis', 'Parameter "reset" must be a boolean.', [], study);
                 }
                 if (args.positionMm !== undefined && args.fraction !== undefined) {
-                    return fail('clipAlongAxis', 'Provide either "positionMm" or "fraction", not both.');
+                    return fail('clipAlongAxis', 'Provide either "positionMm" or "fraction", not both.', [], study);
                 }
 
                 const b = combinedBounds(study);
@@ -1714,7 +1889,7 @@ export function createCommandApi(host: CommandHost): CommandApi {
                 let axis: SnapAxis | undefined;
                 if (args.axis !== undefined) {
                     axis = resolveAxis(args.axis);
-                    if (!axis) return fail('clipAlongAxis', `Invalid axis "${String(args.axis)}". Valid axes: X, Y, Z.`);
+                    if (!axis) return fail('clipAlongAxis', `Invalid axis "${String(args.axis)}". Valid axes: X, Y, Z.`, [], study);
                 }
 
                 let origin: Vec3 | undefined;
@@ -1725,166 +1900,192 @@ export function createCommandApi(host: CommandHost): CommandApi {
                     normal = [...AXIS_NORMALS[targetAxis]];
                     origin = [...center];
                     if (args.positionMm !== undefined) {
-                        if (!isFiniteNumber(args.positionMm)) return fail('clipAlongAxis', 'Parameter "positionMm" must be a finite number.');
+                        if (!isFiniteNumber(args.positionMm)) return fail('clipAlongAxis', 'Parameter "positionMm" must be a finite number.', [], study);
                         origin[a] = clampWithWarning(args.positionMm, b[2 * a], b[2 * a + 1], `Clip ${targetAxis} position`, ' mm', warnings);
                     } else if (args.fraction !== undefined) {
-                        if (!isFiniteNumber(args.fraction)) return fail('clipAlongAxis', 'Parameter "fraction" must be a finite number in [0, 1].');
+                        if (!isFiniteNumber(args.fraction)) return fail('clipAlongAxis', 'Parameter "fraction" must be a finite number in [0, 1].', [], study);
                         const frac = clampWithWarning(args.fraction, 0, 1, `Clip ${targetAxis} fraction`, '', warnings);
                         origin[a] = b[2 * a] + frac * (b[2 * a + 1] - b[2 * a]);
                     }
                 }
 
-                if (args.enabled !== undefined && typeof args.enabled !== 'boolean') {
-                    return fail('clipAlongAxis', 'Parameter "enabled" must be a boolean.');
-                }
-                if (args.flipped !== undefined && typeof args.flipped !== 'boolean') {
-                    return fail('clipAlongAxis', 'Parameter "flipped" must be a boolean.');
-                }
-                if (args.showHandle !== undefined && typeof args.showHandle !== 'boolean') {
-                    return fail('clipAlongAxis', 'Parameter "showHandle" must be a boolean.');
-                }
-                if (args.reset !== undefined && typeof args.reset !== 'boolean') {
-                    return fail('clipAlongAxis', 'Parameter "reset" must be a boolean.');
-                }
-
-                const enabled = args.enabled !== undefined ? args.enabled : origin !== undefined ? true : undefined;
+                const enabled = args.enabled !== undefined ? (args.enabled as boolean) : origin !== undefined ? true : undefined;
                 host.setClipPlane({
                     ...(enabled !== undefined && { enabled }),
                     ...(origin !== undefined && { origin }),
                     ...(normal !== undefined && { normal }),
-                    ...(args.flipped !== undefined && { flipped: args.flipped }),
-                    ...(args.showHandle !== undefined && { showHandle: args.showHandle }),
+                    ...(args.flipped !== undefined && { flipped: args.flipped as boolean }),
+                    ...(args.showHandle !== undefined && { showHandle: args.showHandle as boolean }),
                     ...(args.reset === true && { reset: true }),
                 });
                 host.syncUI();
-                return succeed('clipAlongAxis', enabled === false ? 'Disabled 3D clipping plane.' : 'Updated 3D clipping plane.', warnings, {
-                    enabled,
-                    axis,
-                    origin,
-                    normal,
-                    flipped: args.flipped,
-                });
+                const clipState = host.captureSceneState(study).clip;
+                return succeed(
+                    'clipAlongAxis',
+                    clipState.enabled ? 'Updated 3D clipping plane.' : 'Disabled 3D clipping plane.',
+                    { enabled: clipState.enabled, axis, origin: clipState.origin, normal: clipState.normal, flipped: clipState.flipped },
+                    warnings,
+                    study
+                );
             }
 
             case 'addIsosurface': {
                 const rawChannel = typeof args.channel === 'string' ? args.channel.trim().toUpperCase() : '';
                 if (rawChannel !== 'PET' && rawChannel !== 'CT') {
-                    return fail('addIsosurface', `Invalid channel "${String(args.channel)}". Valid channels: PET, CT.`);
+                    return fail('addIsosurface', `Invalid channel "${String(args.channel)}". Valid channels: PET, CT.`, [], study);
                 }
                 const channel = rawChannel as IsoChannel;
                 if (channel === 'CT' && !ctPresent) {
-                    return fail('addIsosurface', 'Cannot add CT isosurface: this study has no CT channel.');
+                    return fail('addIsosurface', 'Cannot add CT isosurface: this study has no CT channel.', [], study);
                 }
                 if (!isFiniteNumber(args.value)) {
-                    return fail('addIsosurface', 'Parameter "value" must be a finite number.');
+                    return fail('addIsosurface', 'Parameter "value" must be a finite number.', [], study);
                 }
-                if (channel === 'PET' && study.pet.units !== 'SUVbw' && args.allowNonSuv !== true) {
-                    return fail(
-                        'addIsosurface',
-                        `This PET scan is in ${study.pet.units} (not SUVbw). Confirm raw value with allowNonSuv: true (valid range: ${fmt(petLo)}–${fmt(petHi)} ${study.pet.units}).`
-                    );
+                if (channel === 'PET' && study.pet.units !== 'SUVbw') {
+                    warnings.push(`This PET scan is in ${study.pet.units} (not SUVbw); contoured iso-value in ${study.pet.units}.`);
                 }
                 const data = channel === 'PET' ? study.pet : study.ct!;
                 const [lo, hi] = data.range;
                 if (args.value <= lo || args.value >= hi) {
                     return fail(
                         'addIsosurface',
-                        `Iso-value ${fmt(args.value)} ${data.units} is outside ${channel} range (${fmt(lo)} to ${fmt(hi)} ${data.units}).`
+                        `Iso-value ${fmt(args.value)} ${data.units} is outside ${channel} range (${fmt(lo)} to ${fmt(hi)} ${data.units}).`,
+                        warnings,
+                        study
                     );
                 }
                 let color: string | undefined;
                 if (args.color !== undefined) {
                     if (typeof args.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(args.color)) {
-                        return fail('addIsosurface', 'Parameter "color" must be a 6-digit hex color like "#00a6d6".');
+                        return fail('addIsosurface', 'Parameter "color" must be a 6-digit hex color like "#00a6d6".', [], study);
                     }
                     color = args.color.toLowerCase();
                 }
                 let opacity: number | undefined;
                 if (args.opacity !== undefined) {
-                    if (!isFiniteNumber(args.opacity)) return fail('addIsosurface', 'Parameter "opacity" must be a finite number.');
+                    if (!isFiniteNumber(args.opacity)) return fail('addIsosurface', 'Parameter "opacity" must be a finite number.', [], study);
                     opacity = clampWithWarning(args.opacity, 0.05, 1, 'Isosurface opacity', '', warnings);
                 }
                 let representation: IsoRepresentation | undefined;
                 if (args.representation !== undefined) {
                     if (args.representation !== 'surface' && args.representation !== 'wireframe') {
-                        return fail('addIsosurface', 'Parameter "representation" must be "surface" or "wireframe".');
+                        return fail('addIsosurface', 'Parameter "representation" must be "surface" or "wireframe".', [], study);
                     }
                     representation = args.representation;
                 }
                 if (args.visible !== undefined && typeof args.visible !== 'boolean') {
-                    return fail('addIsosurface', 'Parameter "visible" must be a boolean.');
+                    return fail('addIsosurface', 'Parameter "visible" must be a boolean.', [], study);
                 }
 
                 const created = await host.addIsosurface(channel, args.value, {
                     ...(color !== undefined && { color }),
                     ...(opacity !== undefined && { opacity }),
                     ...(representation !== undefined && { representation }),
-                    ...(args.visible !== undefined && { visible: args.visible }),
+                    ...(args.visible !== undefined && { visible: args.visible as boolean }),
                 });
                 host.syncUI();
                 if (!created) {
-                    return fail('addIsosurface', `No ${channel} isosurface mesh was produced at ${fmt(args.value)} ${data.units}.`, warnings);
+                    return fail('addIsosurface', `No ${channel} isosurface mesh was produced at ${fmt(args.value)} ${data.units}.`, warnings, study);
                 }
                 return succeed(
                     'addIsosurface',
                     `Added ${channel} isosurface #${created.id} at ${fmt(created.value)} ${created.units} (${created.triangles} triangles).`,
+                    created,
                     warnings,
-                    created
+                    study
                 );
             }
 
             case 'removeIsosurface': {
+                // Strictly validate all parameter types BEFORE deciding what to remove!
+                if (args.all !== undefined && typeof args.all !== 'boolean') {
+                    return fail('removeIsosurface', 'Parameter "all" must be a boolean.', [], study);
+                }
+                if (args.id !== undefined && (!isFiniteNumber(args.id) || !Number.isInteger(args.id) || args.id < 1)) {
+                    return fail('removeIsosurface', 'Parameter "id" must be a positive integer.', [], study);
+                }
+                if (args.value !== undefined && !isFiniteNumber(args.value)) {
+                    return fail('removeIsosurface', 'Parameter "value" must be a finite number.', [], study);
+                }
+                let channel: IsoChannel | undefined;
+                if (args.channel !== undefined) {
+                    const ch = typeof args.channel === 'string' ? args.channel.trim().toUpperCase() : '';
+                    if (ch !== 'PET' && ch !== 'CT') {
+                        return fail('removeIsosurface', `Invalid channel "${String(args.channel)}". Valid channels: PET, CT.`, [], study);
+                    }
+                    channel = ch;
+                }
+                if (args.value !== undefined && channel === undefined) {
+                    return fail('removeIsosurface', 'Parameter "value" requires "channel" ("PET" or "CT").', [], study);
+                }
+
+                if ([args.all === true, args.id !== undefined, channel !== undefined].filter(Boolean).length > 1) {
+                    return fail('removeIsosurface', 'Use only one of "id", "channel" (with optional "value"), or all: true.', [], study);
+                }
+
                 const existing = host.listIsosurfaces();
                 if (args.all === true) {
                     const count = existing.length;
                     host.clearIsosurfaces();
                     host.syncUI();
-                    return succeed('removeIsosurface', `Removed all ${count} isosurface(s).`, warnings, { removedCount: count });
+                    return succeed('removeIsosurface', `Removed all ${count} isosurface(s).`, { removedCount: count }, warnings, study);
                 }
                 if (args.id !== undefined) {
-                    if (!isFiniteNumber(args.id)) return fail('removeIsosurface', 'Parameter "id" must be a number.');
                     const target = existing.find((s) => s.id === args.id);
                     if (!target) {
                         const ids = existing.map((s) => s.id).join(', ') || 'none';
-                        return fail('removeIsosurface', `No isosurface with id ${args.id}. Active IDs: ${ids}.`);
+                        return fail('removeIsosurface', `No isosurface with id ${args.id}. Active IDs: ${ids}.`, [], study);
                     }
                     host.removeIsosurface(target.id);
                     host.syncUI();
-                    return succeed('removeIsosurface', `Removed ${target.channel} isosurface #${target.id}.`, warnings, { removedId: target.id });
+                    return succeed('removeIsosurface', `Removed ${target.channel} isosurface #${target.id}.`, { removedId: target.id }, warnings, study);
                 }
-                if (args.channel !== undefined) {
-                    const ch = typeof args.channel === 'string' ? args.channel.trim().toUpperCase() : '';
-                    if (ch !== 'PET' && ch !== 'CT') {
-                        return fail('removeIsosurface', `Invalid channel "${String(args.channel)}". Valid channels: PET, CT.`);
-                    }
+                if (channel !== undefined) {
+                    const targetValue = args.value as number | undefined;
                     const matches = existing.filter((s) => {
-                        if (s.channel !== ch) return false;
-                        if (isFiniteNumber(args.value)) return Math.abs(s.value - args.value) <= Math.max(0.05, Math.abs(args.value) * 0.01);
+                        if (s.channel !== channel) return false;
+                        if (targetValue !== undefined) {
+                            return Math.abs(s.value - targetValue) <= Math.max(0.05, Math.abs(targetValue) * 0.01);
+                        }
                         return true;
                     });
                     if (matches.length === 0) {
                         const desc = existing.map((s) => `#${s.id} (${s.channel} ${fmt(s.value)})`).join(', ') || 'none';
-                        return fail('removeIsosurface', `No matching ${ch} isosurface found. Active surfaces: ${desc}.`);
+                        return fail('removeIsosurface', `No matching ${channel} isosurface found. Active surfaces: ${desc}.`, [], study);
                     }
                     for (const m of matches) host.removeIsosurface(m.id);
                     host.syncUI();
-                    return succeed('removeIsosurface', `Removed ${matches.length} ${ch} isosurface(s).`, warnings, {
-                        removedIds: matches.map((m) => m.id),
-                    });
+                    return succeed(
+                        'removeIsosurface',
+                        `Removed ${matches.length} ${channel} isosurface(s).`,
+                        { removedIds: matches.map((m) => m.id) },
+                        warnings,
+                        study
+                    );
                 }
-                return fail('removeIsosurface', 'Specify "id", "channel" (with optional "value"), or all: true.');
+                return fail('removeIsosurface', 'Specify "id", "channel" (with optional "value"), or all: true.', [], study);
             }
 
             case 'setGradientOpacity': {
                 if (typeof args.enabled !== 'boolean') {
-                    return fail('setGradientOpacity', 'Parameter "enabled" must be a boolean.');
+                    return fail('setGradientOpacity', 'Parameter "enabled" must be a boolean.', [], study);
                 }
+                if (args.target !== undefined && (typeof args.target !== 'string' || !VALID_GRADIENT_TARGETS.includes(args.target as GradientTarget))) {
+                    return fail('setGradientOpacity', `Invalid target "${String(args.target)}". Valid targets: ${VALID_GRADIENT_TARGETS.join(', ')}.`, [], study);
+                }
+                if (args.minGradPct !== undefined && !isFiniteNumber(args.minGradPct)) {
+                    return fail('setGradientOpacity', 'Parameter "minGradPct" must be a finite number.', [], study);
+                }
+                if (args.maxGradPct !== undefined && !isFiniteNumber(args.maxGradPct)) {
+                    return fail('setGradientOpacity', 'Parameter "maxGradPct" must be a finite number.', [], study);
+                }
+                if (args.minOpacity !== undefined && !isFiniteNumber(args.minOpacity)) {
+                    return fail('setGradientOpacity', 'Parameter "minOpacity" must be a finite number.', [], study);
+                }
+
                 const current = host.captureSceneState(study).gradientOpacity;
                 const patch: Partial<GradientOpacityState> = { enabled: args.enabled };
                 if (args.target !== undefined) {
-                    if (typeof args.target !== 'string' || !VALID_GRADIENT_TARGETS.includes(args.target as GradientTarget)) {
-                        return fail('setGradientOpacity', `Invalid target "${String(args.target)}". Valid targets: ${VALID_GRADIENT_TARGETS.join(', ')}.`);
-                    }
                     let target = args.target as GradientTarget;
                     if (!ctPresent && target !== 'pet') {
                         warnings.push(`No CT channel is loaded; changed gradient opacity target from "${target}" to "pet".`);
@@ -1895,63 +2096,69 @@ export function createCommandApi(host: CommandHost): CommandApi {
                 let minGrad = current.minGradPct;
                 let maxGrad = current.maxGradPct;
                 if (args.minGradPct !== undefined) {
-                    if (!isFiniteNumber(args.minGradPct)) return fail('setGradientOpacity', 'Parameter "minGradPct" must be a finite number.');
-                    minGrad = clampWithWarning(args.minGradPct, 0, 99, 'minGradPct', '%', warnings);
+                    minGrad = clampWithWarning(args.minGradPct, GRAD_MIN_PCT_RANGE[0], GRAD_MIN_PCT_RANGE[1], 'minGradPct', '%', warnings);
                     patch.minGradPct = minGrad;
                 }
                 if (args.maxGradPct !== undefined) {
-                    if (!isFiniteNumber(args.maxGradPct)) return fail('setGradientOpacity', 'Parameter "maxGradPct" must be a finite number.');
-                    maxGrad = clampWithWarning(args.maxGradPct, 1, 100, 'maxGradPct', '%', warnings);
+                    maxGrad = clampWithWarning(args.maxGradPct, GRAD_MAX_PCT_RANGE[0], GRAD_MAX_PCT_RANGE[1], 'maxGradPct', '%', warnings);
                     patch.maxGradPct = maxGrad;
                 }
                 if (minGrad >= maxGrad) {
-                    maxGrad = Math.min(100, minGrad + 1);
-                    minGrad = Math.max(0, maxGrad - 1);
-                    warnings.push(`Adjusted gradient band to ${fmt(minGrad, 0)}–${fmt(maxGrad, 0)}% so minGradPct < maxGradPct.`);
+                    maxGrad = Math.min(GRAD_MAX_PCT_RANGE[1], minGrad + 1);
+                    minGrad = Math.min(GRAD_MIN_PCT_RANGE[1], Math.max(GRAD_MIN_PCT_RANGE[0], maxGrad - 1));
+                    warnings.push(`Adjusted gradient band to ${fmt(minGrad, 1)}–${fmt(maxGrad, 1)}% so minGradPct < maxGradPct.`);
                     patch.minGradPct = minGrad;
                     patch.maxGradPct = maxGrad;
                 }
                 if (args.minOpacity !== undefined) {
-                    if (!isFiniteNumber(args.minOpacity)) return fail('setGradientOpacity', 'Parameter "minOpacity" must be a finite number.');
                     patch.minOpacity = clampWithWarning(args.minOpacity, 0, 1, 'minOpacity', '', warnings);
                 }
                 host.setGradientOpacity(patch);
                 host.syncUI();
-                return succeed('setGradientOpacity', args.enabled ? 'Enabled gradient opacity modulation.' : 'Disabled gradient opacity modulation.', warnings, patch);
+                const appliedState = host.captureSceneState(study).gradientOpacity;
+                return succeed(
+                    'setGradientOpacity',
+                    args.enabled ? 'Enabled gradient opacity modulation.' : 'Disabled gradient opacity modulation.',
+                    appliedState,
+                    warnings,
+                    study
+                );
             }
 
             case 'setThickSlab': {
                 if (!isFiniteNumber(args.thicknessMm)) {
-                    return fail('setThickSlab', 'Parameter "thicknessMm" must be a finite number in [0, 50].');
+                    return fail('setThickSlab', 'Parameter "thicknessMm" must be a finite number in [0, 50].', [], study);
                 }
-                const thickness = clampWithWarning(args.thicknessMm, 0, MAX_SLAB_MM, 'Slab thickness', ' mm', warnings);
                 let mode: SlabMode | undefined;
                 if (args.mode !== undefined) {
                     mode = resolveSlabMode(args.mode);
                     if (!mode) {
-                        return fail('setThickSlab', `Invalid slab mode "${String(args.mode)}". Valid modes: ${VALID_SLAB_MODES.join(', ')}.`);
+                        return fail('setThickSlab', `Invalid slab mode "${String(args.mode)}". Valid modes: ${VALID_SLAB_MODES.join(', ')}.`, [], study);
                     }
                 }
+                const thickness = clampWithWarning(args.thicknessMm, 0, MAX_SLAB_MM, 'Slab thickness', ' mm', warnings);
                 if (host.captureSceneState(study).layout.layout === '3d' && thickness > 0) {
                     warnings.push('Thick slab only applies to 2D MPR views; switch to "quad" layout to view it.');
                 }
                 host.setThickSlab({ thickness, ...(mode !== undefined && { mode }) });
                 host.syncUI();
+                const slabState = host.captureSceneState(study).slab;
                 return succeed(
                     'setThickSlab',
-                    thickness > 0 ? `Set thick slab to ${mode ?? 'current mode'} ${fmt(thickness, 1)} mm.` : 'Disabled thick slab (thin slices).',
+                    slabState.thickness > 0 ? `Set thick slab to ${slabState.mode} ${fmt(slabState.thickness, 1)} mm.` : 'Disabled thick slab (thin slices).',
+                    { thicknessMm: slabState.thickness, mode: slabState.mode },
                     warnings,
-                    { thicknessMm: thickness, mode }
+                    study
                 );
             }
 
             case 'applySavedPreset': {
                 if (typeof args.preset !== 'string' || !args.preset.trim()) {
-                    return fail('applySavedPreset', `Parameter "preset" is required. Available presets: ${CLINICAL_PRESET_NAMES.join(', ')}.`);
+                    return fail('applySavedPreset', `Parameter "preset" is required. Available presets: ${CLINICAL_PRESET_NAMES.join(', ')}.`, [], study);
                 }
                 const preset = findClinicalPreset(args.preset);
                 if (!preset) {
-                    return fail('applySavedPreset', `Unknown preset "${args.preset}". Available presets: ${CLINICAL_PRESET_NAMES.join(', ')}.`);
+                    return fail('applySavedPreset', `Unknown preset "${args.preset}". Available presets: ${CLINICAL_PRESET_NAMES.join(', ')}.`, [], study);
                 }
                 const { state, applyCtPresetName } = adaptPresetForStudy(preset, study, warnings);
                 host.batchRender(() => {
@@ -1961,10 +2168,19 @@ export function createCommandApi(host: CommandHost): CommandApi {
                     if (preset.turntablePlaying !== undefined) host.setTurntable({ playing: preset.turntablePlaying });
                 });
                 host.syncUI();
-                return succeed('applySavedPreset', `Applied clinical preset "${preset.name}".`, warnings, {
-                    presetId: preset.id,
-                    presetName: preset.name,
-                });
+                return succeed(
+                    'applySavedPreset',
+                    `Applied clinical preset "${preset.name}".`,
+                    {
+                        presetId: preset.id,
+                        presetName: preset.name,
+                        petRange: host.captureSceneState(study).pet.range,
+                        threshold: host.captureSceneState(study).threshold,
+                        ctPreset: applyCtPresetName ?? null,
+                    },
+                    warnings,
+                    study
+                );
             }
         }
     }
@@ -1973,92 +2189,141 @@ export function createCommandApi(host: CommandHost): CommandApi {
         COMMAND_SCHEMAS.filter((s) => s.mutates).map((s) => s.name)
     );
 
-    async function execute(
-        rawCommand: CommandName | 'startTurntable',
-        rawArgs: Record<string, unknown> = {}
-    ): Promise<CommandResult> {
-        const command = normalizeCommandName(rawCommand);
-        const schema = COMMAND_SCHEMAS.find((s) => s.name === command);
-        if (!schema) {
-            return fail(
-                command,
-                `Unknown command "${String(rawCommand)}". Available commands: ${COMMAND_SCHEMAS.map((s) => s.name).join(', ')}.`
-            );
-        }
+    const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+    const unknownCommand = (command: CommandName, study?: VolumeStudy) =>
+        fail(
+            command,
+            `Unknown command "${String(command)}". Available commands: ${COMMAND_SCHEMAS.map((s) => s.name).join(', ')}.`,
+            [],
+            study
+        );
+
+    /** Run one command, turning a host exception or a study swapped mid-command into a failed result. */
+    async function runGuarded(command: CommandName, args: unknown, study: VolumeStudy): Promise<{ result: CommandResult; threw: boolean }> {
+        try {
+            const result = await runValidatedCommand(command, args, study);
+            if (host.getStudy() !== study) {
+                return { result: fail(command, 'Another study was opened while the command was running.'), threw: false };
+            }
+            return { result, threw: false };
+        } catch (err) {
+            return { result: fail(command, `${command} failed unexpectedly: ${errorText(err)}`), threw: true };
+        }
+    }
+
+    /** Put the scene back after a failure. Returns false (with a warning) if that did not work either. */
+    async function rollBack(snapshot: UndoSnapshot, study: VolumeStudy, warnings: string[]): Promise<boolean> {
+        if (host.getStudy() !== study) return false; // the snapshot belongs to a study that is no longer open
+        try {
+            warnings.push(...(await restoreSnapshot(snapshot, study)).warnings);
+            return true;
+        } catch (err) {
+            warnings.push(`The previous view could not be fully restored: ${errorText(err)}`);
+            return false;
+        }
+    }
+
+    // Commands can be async (isosurfaces), so they run one at a time: overlapping calls would mix up their snapshots.
+    let queue: Promise<unknown> = Promise.resolve();
+    function enqueue<T>(job: () => Promise<T>): Promise<T> {
+        const run = queue.then(job);
+        queue = run.catch(() => undefined);
+        return run;
+    }
+
+    async function executeNow(rawCommand: CommandName | 'startTurntable', rawArgs: Record<string, unknown>): Promise<CommandResult> {
+        const command = normalizeCommandName(rawCommand);
         const study = host.getStudy();
+        if (!SCHEMA_MAP.has(command)) return unknownCommand(command, study);
         if (!study) return fail(command, 'No study is loaded.');
 
-        const mutates = MUTATING_COMMANDS.has(command);
-        const snapshot = mutates ? captureSnapshot(study, command) : null;
-        const result = await runValidatedCommand(command, rawArgs ?? {}, study);
-        if (result.ok && snapshot) pushSnapshot(snapshot);
+        const snapshot = MUTATING_COMMANDS.has(command) ? captureSnapshot(study, command) : null;
+        const { result, threw } = await runGuarded(command, rawArgs ?? {}, study);
+        if (snapshot && threw) await rollBack(snapshot, study, result.warnings);
+        if (snapshot && result.ok) {
+            pushSnapshot(snapshot);
+            result.sceneSummary = buildSceneSummary(study);
+        }
         return result;
     }
 
-    async function executeBatch(calls: CommandCall[], options: BatchOptions = {}): Promise<BatchResult> {
-        if (!Array.isArray(calls) || calls.length === 0) {
-            return { ok: false, results: [], warnings: [], error: 'Batch requires a non-empty list of commands.' };
-        }
+    async function executeBatchNow(calls: CommandCall[], options: BatchOptions): Promise<BatchResult> {
+        const reject = (error: string, failedIndex?: number): BatchResult => ({
+            ok: false,
+            results: [],
+            warnings: [],
+            error,
+            ...(failedIndex !== undefined && { failedIndex, rolledBack: false }),
+        });
+        if (!Array.isArray(calls) || calls.length === 0) return reject('Batch requires a non-empty list of commands.');
+        const malformed = calls.findIndex((c) => !isPlainObject(c) || typeof c.command !== 'string');
+        if (malformed >= 0) return reject(`Command #${malformed} must be an object like { command, args }.`, malformed);
+        // A batch is one undo step, so stepping back through the history from inside it has no clear meaning.
+        const undoIndex = calls.findIndex((c) => c.command === 'undo');
+        if (undoIndex >= 0) return reject('"undo" cannot be part of a batch; call it on its own.', undoIndex);
         const study = host.getStudy();
-        if (!study) {
-            return { ok: false, results: [], warnings: [], error: 'No study is loaded.' };
-        }
+        if (!study) return reject('No study is loaded.');
 
-        const stopOnError = options.stopOnError ?? true;
         const normalized = calls.map((c) => ({
             command: normalizeCommandName(c.command),
-            args: c.args ?? {},
+            args: c.args === undefined ? {} : c.args,
         }));
-        const hasMutating = normalized.some((c) => MUTATING_COMMANDS.has(c.command));
         const label =
             options.label ??
             (normalized.length === 1 ? normalized[0].command : `batch (${normalized.map((c) => c.command).join(', ')})`);
+        const hasMutating = normalized.some((c) => MUTATING_COMMANDS.has(c.command));
         const preSnapshot = hasMutating ? captureSnapshot(study, label) : null;
 
         const results: CommandResult[] = [];
-        const allWarnings: string[] = [];
-        let anyMutationSucceeded = false;
-        let firstError: string | undefined;
+        const warnings: string[] = [];
+        let mutated = false;
 
-        for (const call of normalized) {
-            const schema = COMMAND_SCHEMAS.find((s) => s.name === call.command);
-            const result = schema
-                ? await runValidatedCommand(call.command, call.args, study)
-                : fail(
-                      call.command,
-                      `Unknown command "${String(call.command)}". Available commands: ${COMMAND_SCHEMAS.map((s) => s.name).join(', ')}.`
-                  );
+        for (let i = 0; i < normalized.length; i++) {
+            const { command, args } = normalized[i];
+            const { result, threw } = SCHEMA_MAP.has(command)
+                ? await runGuarded(command, args, study)
+                : { result: unknownCommand(command, study), threw: false };
             results.push(result);
-            allWarnings.push(...result.warnings);
-            if (result.ok && MUTATING_COMMANDS.has(call.command)) {
-                anyMutationSucceeded = true;
-            }
+            warnings.push(...result.warnings);
+
             if (!result.ok) {
-                firstError ??= result.error;
-                if (stopOnError) break;
+                const rolledBack = preSnapshot !== null && (mutated || threw) && (await rollBack(preSnapshot, study, warnings));
+                return {
+                    ok: false,
+                    results,
+                    warnings,
+                    error: `Command #${i} (${command}) failed: ${result.error}`,
+                    failedIndex: i,
+                    rolledBack,
+                    ...(host.getStudy() === study && { sceneSummary: buildSceneSummary(study) }),
+                };
             }
+            if (MUTATING_COMMANDS.has(command)) mutated = true;
         }
 
-        if (preSnapshot && anyMutationSucceeded) {
-            pushSnapshot(preSnapshot);
-        }
-
+        if (preSnapshot) pushSnapshot(preSnapshot);
         return {
-            ok: firstError === undefined,
+            ok: true,
             results,
-            warnings: allWarnings,
-            ...(firstError !== undefined && { error: firstError }),
-            ...(preSnapshot && anyMutationSucceeded && { undoLabel: label }),
+            warnings,
+            ...(preSnapshot && { undoLabel: label }),
+            sceneSummary: buildSceneSummary(study),
         };
     }
 
+    const execute: CommandApi['execute'] = (command, args = {}) => enqueue(() => executeNow(command, args));
+    const executeBatch: CommandApi['executeBatch'] = (calls, options = {}) => enqueue(() => executeBatchNow(calls, options));
+
     return {
         execute,
+        executeCommand: execute,
         executeBatch,
         undo: () => execute('undo'),
+        describeStudy: () => execute('describeStudy') as Promise<CommandResult<StudyDescription>>,
         describeScene: () => execute('describeScene') as Promise<CommandResult<SceneDescription>>,
         getUndoStack: () => undoStack.map(({ label, timestamp }) => ({ label, timestamp })),
+        getUndoDepth: () => undoStack.length,
         clearHistory: () => {
             undoStack.length = 0;
         },
@@ -2067,3 +2332,4 @@ export function createCommandApi(host: CommandHost): CommandApi {
 }
 
 export { CLINICAL_PRESETS, CLINICAL_PRESET_NAMES, findClinicalPreset };
+export type { CommandHost, PetMipCineSavedState, UndoSnapshot };

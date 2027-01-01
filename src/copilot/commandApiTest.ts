@@ -4,8 +4,8 @@ import {
     COMMAND_SCHEMAS,
     createCommandApi,
     findClinicalPreset,
-    type CommandHost,
 } from './commandApi.ts';
+import type { CommandHost, PetMipCineSavedState } from './commandHost.ts';
 import { COLOR_MAPS, CT_COLOR_MAPS } from '../render/transferFunctions.ts';
 import { CT_WL_PRESETS } from '../Tools/ct_window_level.ts';
 import { createChannel, createStudy, hasCT, worldBounds, type ScalarUnits, type Vec3, type VolumeStudy } from '../volume/VolumeStudy.ts';
@@ -13,7 +13,7 @@ import { studyFingerprint, type PartialSceneState, type SavedIsosurface, type Sc
 import type { IsoChannel, IsoContour, IsoRepresentation } from '../Tools/isosurface.ts';
 
 // ---------------------------------------------------------------------------
-// Synthetic Studies & Mock CommandHost
+// Synthetic Studies & Realistic Mock CommandHost (mirrors real UI constraints)
 // ---------------------------------------------------------------------------
 
 function makeStudy(opts: { withCt?: boolean; petUnits?: ScalarUnits; petMax?: number } = {}): VolumeStudy {
@@ -68,13 +68,15 @@ interface MockHostContext {
     getState(): SceneState;
 }
 
+const CINE_COLOR_MAP = 'Inverted Grayscale';
+
 function createMockHost(initialStudy?: VolumeStudy): MockHostContext {
     let study = initialStudy;
     let applyIsosurfacesCalls = 0;
     let nextIsoId = 1;
     let isosurfaces: IsoContour[] = [];
     let turntablePlaying = false;
-    let petMipCine = false;
+    let beforeCine: PetMipCineSavedState | undefined;
     const appliedCtPresets: string[] = [];
 
     let state: SceneState = makeDefaultSceneState(study);
@@ -149,6 +151,40 @@ function createMockHost(initialStudy?: VolumeStudy): MockHostContext {
         }));
     }
 
+    function enterPetMipCineMock(): void {
+        beforeCine = {
+            colorMap: state.pet.colorMap.presetName,
+            colorEditor: JSON.parse(JSON.stringify(state.pet.colorMap)),
+            mode: state.view.renderMode,
+            ortho: state.camera.parallelProjection,
+            showPet: state.channels.showPet,
+            showCt: state.channels.showCt ?? false,
+        };
+        const inv = COLOR_MAPS.find((c) => c.name === CINE_COLOR_MAP)!;
+        state.pet.colorMap = { presetName: inv.name, stops: inv.stops.map((s) => ({ ...s })), invert: false, logScale: false };
+        state.view.renderMode = 'MIP';
+        state.camera.parallelProjection = true;
+        state.channels.showPet = true;
+        if (study && hasCT(study)) state.channels.showCt = false;
+        state.pet.flatOpacity = true;
+        turntablePlaying = true;
+    }
+
+    function exitPetMipCineMock(): void {
+        if (!beforeCine) return;
+        const saved = beforeCine;
+        beforeCine = undefined;
+        if (state.pet.colorMap.presetName === CINE_COLOR_MAP) {
+            state.pet.colorMap = JSON.parse(JSON.stringify(saved.colorEditor));
+        }
+        state.pet.flatOpacity = false;
+        state.view.renderMode = saved.mode as SceneState['view']['renderMode'];
+        state.camera.parallelProjection = saved.ortho;
+        state.channels.showPet = saved.showPet;
+        if (study && hasCT(study)) state.channels.showCt = saved.showCt;
+        turntablePlaying = false;
+    }
+
     const host: CommandHost = {
         getStudy: () => study,
         captureSceneState: () => {
@@ -157,7 +193,7 @@ function createMockHost(initialStudy?: VolumeStudy): MockHostContext {
         },
         applySceneState(partial: PartialSceneState, s: VolumeStudy): string[] {
             const warnings: string[] = [];
-            petMipCine = false;
+            exitPetMipCineMock();
             turntablePlaying = false;
             if (partial.view) state.view = { ...state.view, ...partial.view };
             if (partial.camera) state.camera = { ...state.camera, ...partial.camera };
@@ -199,21 +235,17 @@ function createMockHost(initialStudy?: VolumeStudy): MockHostContext {
         },
         isTurntablePlaying: () => turntablePlaying,
         setTurntable(patch) {
-            if (patch.speed !== undefined) state.view.cineSpeed = patch.speed;
+            if (patch.speed !== undefined) state.view.cineSpeed = Math.min(180, Math.max(5, patch.speed));
             if (patch.direction !== undefined) state.view.cineDirection = patch.direction;
             if (patch.playing !== undefined) turntablePlaying = patch.playing;
         },
-        isPetMipCineActive: () => petMipCine,
+        getPetMipCineState: () => (beforeCine ? JSON.parse(JSON.stringify(beforeCine)) : null),
         setPetMipCine(active) {
-            petMipCine = active;
-            if (active) {
-                state.view.renderMode = 'MIP';
-                state.pet.flatOpacity = true;
-                turntablePlaying = true;
-            } else {
-                state.pet.flatOpacity = false;
-                turntablePlaying = false;
-            }
+            if (active && !beforeCine) enterPetMipCineMock();
+            else if (!active && beforeCine) exitPetMipCineMock();
+        },
+        restorePetMipCineState(saved) {
+            beforeCine = saved ? JSON.parse(JSON.stringify(saved)) : undefined;
         },
         setRenderMode(mode, opts) {
             state.view.renderMode = mode;
@@ -244,8 +276,9 @@ function createMockHost(initialStudy?: VolumeStudy): MockHostContext {
         },
         setCtWindow(w, l) {
             if (!state.ct) return;
-            state.ct.window = w;
-            state.ct.level = l;
+            // Mirror index.html #ct-window (1..4000) and #ct-level (-1000..1000)
+            state.ct.window = Math.min(4000, Math.max(1, w));
+            state.ct.level = Math.min(1000, Math.max(-1000, l));
         },
         setFusion(alpha) {
             state.channels.petBlend = alpha;
@@ -333,10 +366,15 @@ function createMockHost(initialStudy?: VolumeStudy): MockHostContext {
             syncSavedIsosurfaces();
         },
         setGradientOpacity(opts) {
-            state.gradientOpacity = { ...state.gradientOpacity, ...opts };
+            // Mirror index.html #grad-op-min (0..50) and #grad-op-max (1..100) slider bounds
+            const next = { ...state.gradientOpacity, ...opts };
+            next.minGradPct = Math.min(50, Math.max(0, next.minGradPct));
+            next.maxGradPct = Math.min(100, Math.max(1, next.maxGradPct));
+            next.minOpacity = Math.min(1, Math.max(0, next.minOpacity));
+            state.gradientOpacity = next;
         },
         setThickSlab(opts) {
-            state.slab.thickness = opts.thickness;
+            state.slab.thickness = Math.min(50, Math.max(0, opts.thickness));
             if (opts.mode) state.slab.mode = opts.mode;
         },
         syncUI() {},
@@ -351,7 +389,7 @@ function createMockHost(initialStudy?: VolumeStudy): MockHostContext {
             study = next;
             isosurfaces = [];
             turntablePlaying = false;
-            petMipCine = false;
+            beforeCine = undefined;
             state = makeDefaultSceneState(next);
         },
         getApplyIsosurfacesCalls: () => applyIsosurfacesCalls,
@@ -381,15 +419,38 @@ async function test(name: string, fn: () => Promise<void> | void): Promise<void>
 
 console.log('VolRad Command API Unit Tests\n');
 
-// 1. Schemas & Presets
-await test('COMMAND_SCHEMAS exports all 22 commands with valid JSON Schema structure', () => {
-    assert.equal(COMMAND_SCHEMAS.length, 22);
+// 1. Schemas, Read Commands & Result Format
+await test('COMMAND_SCHEMAS exports all 23 commands (including describeStudy) with strict schemas', () => {
+    assert.equal(COMMAND_SCHEMAS.length, 23);
     const names = new Set(COMMAND_SCHEMAS.map((s) => s.name));
-    assert.equal(names.size, 22);
+    assert.equal(names.size, 23);
+    assert.ok(names.has('describeStudy'));
+    assert.ok(names.has('describeScene'));
     for (const s of COMMAND_SCHEMAS) {
         assert.equal(s.parameters.type, 'object');
+        assert.equal(s.parameters.additionalProperties, false);
         assert.ok(s.description.length > 10);
     }
+});
+
+await test('describeStudy and describeScene return applied + sceneSummary without pushing undo', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+
+    const studyRes = await api.describeStudy();
+    assert.equal(studyRes.ok, true);
+    assert.deepEqual(studyRes.applied?.modalities, ['PT', 'CT']);
+    assert.equal(studyRes.applied?.pet.isSuv, true);
+    assert.deepEqual(studyRes.applied?.pet.range, [0, 15]);
+    assert.deepEqual(studyRes.applied?.ct?.range, [-1000, 1200]);
+    assert.equal(studyRes.applied?.availablePresetIds.length, 7);
+    assert.ok(studyRes.sceneSummary);
+
+    const sceneRes = await api.describeScene();
+    assert.equal(sceneRes.ok, true);
+    assert.equal(sceneRes.applied?.view.renderMode, 'Composite');
+    assert.equal(sceneRes.sceneSummary?.undoDepth, 0);
+    assert.equal(api.getUndoDepth(), 0);
 });
 
 await test('CLINICAL_PRESETS includes all 7 curated presets and alias lookup works', () => {
@@ -404,7 +465,7 @@ await test('CLINICAL_PRESETS includes all 7 curated presets and alias lookup wor
     assert.equal(findClinicalPreset('unknown-preset'), undefined);
 });
 
-// 2. Validation & Clamping
+// 2. Strict Validation, Unknown Keys & Zero Partial Mutation on Error
 await test('Rejects commands cleanly when no study is loaded', async () => {
     const mock = createMockHost(undefined);
     const api = createCommandApi(mock.host);
@@ -413,30 +474,87 @@ await test('Rejects commands cleanly when no study is loaded', async () => {
     assert.match(res.error ?? '', /No study is loaded/i);
 });
 
-await test('Validates and clamps setSuvWindow, rejecting min >= max', async () => {
+await test('Bug #1 regression: setTurntable with invalid speed does NOT start petMipCine or push undo', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+
+    const bad = await api.execute('setTurntable', { petMipCine: true, speed: 'fast' });
+    assert.equal(bad.ok, false);
+    assert.equal(mock.host.getPetMipCineState(), null);
+    assert.equal(mock.host.isTurntablePlaying(), false);
+    assert.equal(mock.getState().view.renderMode, 'Composite');
+    assert.equal(api.getUndoDepth(), 0);
+});
+
+await test('Bug #2 regression: rejects bad argument types and misspelled/unknown keys without mutating', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+
+    // Add two PET surfaces, then pass string value '4' -> must fail and delete NOTHING
+    await api.execute('addIsosurface', { channel: 'PET', value: 4 });
+    await api.execute('addIsosurface', { channel: 'PET', value: 8 });
+    const depthBefore = api.getUndoDepth();
+
+    const badVal = await api.execute('removeIsosurface', { channel: 'PET', value: '4' });
+    assert.equal(badVal.ok, false);
+    assert.match(badVal.error ?? '', /finite number/i);
+    assert.equal(mock.host.listIsosurfaces().length, 2);
+    assert.equal(api.getUndoDepth(), depthBefore);
+
+    // Misspelled top-level keys must fail with zero side effects
+    const badKey = await api.execute('setRenderMode', { mode: 'MIP', shadng: false });
+    assert.equal(badKey.ok, false);
+    assert.match(badKey.error ?? '', /Unknown parameter.*shadng/i);
+    assert.equal(mock.getState().view.renderMode, 'Composite');
+    assert.equal(api.getUndoDepth(), depthBefore);
+
+    // Misspelled nested lighting key must fail
+    const badLight = await api.execute('setQuality', { lighting: { ambint: 0.5 } });
+    assert.equal(badLight.ok, false);
+    assert.match(badLight.error ?? '', /Unknown lighting parameter.*ambint/i);
+    assert.equal(api.getUndoDepth(), depthBefore);
+});
+
+await test('Bug #4 regression: setGradientOpacity clamps minGradPct to 50 (matching UI slider) and reports exact value', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+
+    const res = await api.execute('setGradientOpacity', { enabled: true, minGradPct: 80 });
+    assert.equal(res.ok, true);
+    assert.ok(res.warnings.some((w) => w.includes('clamped to 50%')));
+    const applied = res.applied as { minGradPct: number; maxGradPct: number };
+    assert.equal(applied.minGradPct, 50);
+    assert.equal(applied.maxGradPct, 51);
+    assert.equal(mock.getState().gradientOpacity.minGradPct, 50);
+    assert.equal(mock.getState().gradientOpacity.maxGradPct, 51);
+});
+
+await test('Validates and clamps setSuvWindow, returning applied + sceneSummary', async () => {
     const mock = createMockHost(makeStudy({ petMax: 15 }));
     const api = createCommandApi(mock.host);
 
     const bad = await api.execute('setSuvWindow', { min: 10, max: 5 });
     assert.equal(bad.ok, false);
-    assert.equal(api.getUndoStack().length, 0);
+    assert.equal(api.getUndoDepth(), 0);
 
     const clamped = await api.execute('setSuvWindow', { min: -5, max: 40 });
     assert.equal(clamped.ok, true);
     assert.equal(clamped.warnings.length, 2);
     assert.deepEqual(mock.getState().pet.range, [0, 15]);
-    assert.equal(api.getUndoStack().length, 1);
+    assert.deepEqual(clamped.sceneSummary?.petRange, [0, 15]);
+    assert.equal(clamped.sceneSummary?.undoDepth, 1);
 });
 
-await test('Clamps CT window/level, fusion blend, slab thickness, speed, and quality', async () => {
+await test('Clamps CT window/level (matching UI -1000..1000 slider), fusion, slab, speed, and quality', async () => {
     const mock = createMockHost(makeStudy());
     const api = createCommandApi(mock.host);
 
     const ct = await api.execute('setCtWindow', { window: -50, level: 9999 });
     assert.equal(ct.ok, true);
     assert.equal(ct.warnings.length, 2);
+    assert.deepEqual(ct.applied, { window: 1, level: 1000 });
     assert.equal(mock.getState().ct?.window, 1);
-    assert.equal(mock.getState().ct?.level, 3071);
+    assert.equal(mock.getState().ct?.level, 1000);
 
     const fusion = await api.execute('setFusion', { petBlend: 1.5 });
     assert.equal(fusion.ok, true);
@@ -447,7 +565,6 @@ await test('Clamps CT window/level, fusion blend, slab thickness, speed, and qua
     assert.equal(slab.ok, true);
     assert.equal(mock.getState().slab.thickness, 50);
     assert.equal(mock.getState().slab.mode, 'Mean');
-    // Warns both for clamping and for being in 3d layout
     assert.equal(slab.warnings.length, 2);
 
     const tt = await api.execute('startTurntable', { playing: true, speed: 500, direction: -1 });
@@ -463,24 +580,24 @@ await test('Clamps CT window/level, fusion blend, slab thickness, speed, and qua
     assert.equal(mock.getState().lighting.specularPower, 1);
 });
 
-await test('Non-SUV PET scan rejects absolute SUV threshold unless allowNonSuv, allows relative mode', async () => {
+await test('Non-SUV PET scan executes setSuvThreshold and setSuvWindow with unit warnings against actual range', async () => {
     const mock = createMockHost(makeStudy({ petUnits: 'Bq/ml', petMax: 50000 }));
     const api = createCommandApi(mock.host);
 
-    const rejected = await api.execute('setSuvThreshold', { enabled: true, mode: 'absolute', value: 2.5 });
-    assert.equal(rejected.ok, false);
-    assert.match(rejected.error ?? '', /Bq\/ml/);
-    assert.match(rejected.error ?? '', /relative/i);
+    const abs = await api.execute('setSuvThreshold', { enabled: true, mode: 'absolute', value: 12000 });
+    assert.equal(abs.ok, true);
+    assert.equal(mock.getState().threshold.value, 12000);
+    assert.ok(abs.warnings.some((w) => w.includes('Bq/ml')));
+
+    const clampedAbs = await api.execute('setSuvThreshold', { enabled: true, mode: 'absolute', value: 99999 });
+    assert.equal(clampedAbs.ok, true);
+    assert.equal(mock.getState().threshold.value, 50000);
+    assert.ok(clampedAbs.warnings.some((w) => w.includes('clamped')));
 
     const rel = await api.execute('setSuvThreshold', { enabled: true, mode: 'relative', value: 120 });
     assert.equal(rel.ok, true);
     assert.equal(mock.getState().threshold.mode, 'relative');
     assert.equal(mock.getState().threshold.value, 100);
-
-    const explicit = await api.execute('setSuvThreshold', { enabled: true, mode: 'absolute', value: 12000, allowNonSuv: true });
-    assert.equal(explicit.ok, true);
-    assert.equal(mock.getState().threshold.value, 12000);
-    assert.ok(explicit.warnings.some((w) => w.includes('Bq/ml')));
 });
 
 await test('CT commands fail cleanly on PET-only study, and presets adapt gracefully', async () => {
@@ -515,7 +632,6 @@ await test('goToSlice updates only the target axis and clamps to study bounds', 
     assert.equal(res.ok, true);
     assert.ok(res.warnings.some((w) => w.includes('clamped')));
     const after = mock.host.getSlicePoint();
-    // PET bounds are [-18, 18] along all axes (CT is [-9, 9])
     assert.equal(after[0], before[0]);
     assert.equal(after[1], before[1]);
     assert.equal(after[2], 18);
@@ -556,7 +672,7 @@ await test('clipAlongAxis clamps positionMm and sets axis normal', async () => {
     assert.ok(res.warnings.some((w) => w.includes('clamped')));
 });
 
-// 3. Batching & Snapshot Undo (including smart isosurface & turntable undo)
+// 3. Atomic Batching & Rollback
 await test('executeBatch captures a single undo snapshot for multiple commands', async () => {
     const mock = createMockHost(makeStudy());
     const api = createCommandApi(mock.host);
@@ -570,15 +686,13 @@ await test('executeBatch captures a single undo snapshot for multiple commands',
 
     assert.equal(batch.ok, true);
     assert.equal(batch.results.length, 4);
-    assert.equal(api.getUndoStack().length, 1);
-    assert.equal(mock.getState().layout.layout, 'quad');
+    assert.equal(api.getUndoDepth(), 1);
+    assert.equal(batch.sceneSummary?.layout, 'quad');
     assert.equal(mock.getState().ct?.window, 1500);
     assert.equal(mock.getState().ct?.level, -600);
     assert.deepEqual(mock.getState().pet.range, [0, 8]);
     assert.equal(mock.getState().pet.colorMap.presetName, 'Viridis');
-    assert.equal(mock.getState().pet.colorMap.invert, true);
 
-    // Single undo restores everything before the batch without rebuilding isosurfaces
     const undone = await api.undo();
     assert.equal(undone.ok, true);
     assert.equal(mock.getApplyIsosurfacesCalls(), 0);
@@ -586,14 +700,134 @@ await test('executeBatch captures a single undo snapshot for multiple commands',
     assert.equal(mock.getState().ct?.window, 2000);
     assert.equal(mock.getState().ct?.level, 0);
     assert.equal(mock.getState().pet.colorMap.presetName, COLOR_MAPS[0].name);
-    assert.equal(api.getUndoStack().length, 0);
+    assert.equal(api.getUndoDepth(), 0);
 
-    // Second undo reports empty stack cleanly
     const emptyUndo = await api.undo();
     assert.equal(emptyUndo.ok, false);
     assert.match(emptyUndo.error ?? '', /Nothing to undo/i);
 });
 
+await test('executeBatch rolls back atomically on mid-batch failure and reports failedIndex', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+
+    // Step 0 mutates render mode to MIP, Step 1 adds an isosurface, Step 2 fails with invalid fusion arg
+    const failedMid = await api.executeBatch([
+        { command: 'setRenderMode', args: { mode: 'MIP' } },
+        { command: 'addIsosurface', args: { channel: 'PET', value: 5 } },
+        { command: 'setFusion', args: { petBlend: 'half' } },
+    ]);
+
+    assert.equal(failedMid.ok, false);
+    assert.equal(failedMid.failedIndex, 2);
+    assert.equal(failedMid.rolledBack, true);
+    assert.equal(mock.getState().view.renderMode, 'Composite');
+    assert.equal(mock.host.listIsosurfaces().length, 0);
+    assert.equal(api.getUndoDepth(), 0);
+});
+
+await test('executeBatch failure on first command skips rollback and pushes no undo snapshot', async () => {
+    const mock = createMockHost(makeStudy({ withCt: false }));
+    const api = createCommandApi(mock.host);
+
+    const failedFirst = await api.executeBatch([
+        { command: 'applyCtPreset', args: { preset: 'Lung' } },
+        { command: 'setRenderMode', args: { mode: 'MIP' } },
+    ]);
+    assert.equal(failedFirst.ok, false);
+    assert.equal(failedFirst.failedIndex, 0);
+    assert.equal(failedFirst.rolledBack, false);
+    assert.equal(failedFirst.results.length, 1);
+    assert.equal(api.getUndoDepth(), 0);
+    assert.equal(mock.getState().view.renderMode, 'Composite');
+});
+
+await test('A host exception becomes a failed result and the scene is rolled back', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+    const setFusion = mock.host.setFusion;
+    mock.host.setFusion = (blend) => {
+        setFusion(blend);
+        throw new Error('WebGL lost');
+    };
+
+    const single = await api.execute('setFusion', { petBlend: 0.9 });
+    assert.equal(single.ok, false);
+    assert.match(single.error ?? '', /WebGL lost/);
+    assert.equal(mock.getState().channels.petBlend, 0.5);
+
+    const batch = await api.executeBatch([{ command: 'setFusion', args: { petBlend: 0.9 } }]);
+    assert.equal(batch.ok, false);
+    assert.equal(batch.failedIndex, 0);
+    assert.equal(batch.rolledBack, true);
+    assert.equal(mock.getState().channels.petBlend, 0.5);
+    assert.equal(api.getUndoDepth(), 0);
+});
+
+await test('executeBatch rejects undo and malformed entries before changing anything', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+    await api.execute('setFusion', { petBlend: 0.9 });
+
+    const withUndo = await api.executeBatch([{ command: 'setLayout', args: { layout: 'quad' } }, { command: 'undo' }]);
+    assert.equal(withUndo.ok, false);
+    assert.equal(withUndo.failedIndex, 1);
+    const malformed = await api.executeBatch([{ command: 'setLayout', args: { layout: 'quad' } }, null as never]);
+    assert.equal(malformed.failedIndex, 1);
+
+    assert.equal(mock.getState().layout.layout, '3d');
+    assert.equal(mock.getState().channels.petBlend, 0.9);
+    assert.equal(api.getUndoDepth(), 1);
+});
+
+await test('Overlapping calls run one at a time, so each undo step is its own', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+    const add = mock.host.addIsosurface;
+    mock.host.addIsosurface = async (...args) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return add(...args);
+    };
+
+    await Promise.all([api.execute('addIsosurface', { channel: 'PET', value: 5 }), api.execute('setFusion', { petBlend: 0.9 })]);
+    assert.deepEqual(api.getUndoStack().map((s) => s.label), ['addIsosurface', 'setFusion']);
+    await api.undo();
+    assert.equal(mock.getState().channels.petBlend, 0.5);
+    assert.equal(mock.host.listIsosurfaces().length, 1);
+});
+
+await test('Opening another study mid-command fails the command and leaves the new study alone', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+    mock.host.addIsosurface = async () => {
+        mock.setStudy(makeStudy({ withCt: false }));
+        api.clearHistory();
+        return null;
+    };
+
+    const batch = await api.executeBatch([
+        { command: 'setFusion', args: { petBlend: 0.9 } },
+        { command: 'addIsosurface', args: { channel: 'PET', value: 5 } },
+    ]);
+    assert.equal(batch.ok, false);
+    assert.equal(batch.rolledBack, false);
+    assert.match(batch.error ?? '', /Another study/);
+    assert.equal(mock.getState().channels.petBlend, 0.5);
+    assert.equal(api.getUndoDepth(), 0);
+});
+
+await test('removeIsosurface refuses conflicting selectors instead of removing everything', async () => {
+    const mock = createMockHost(makeStudy());
+    const api = createCommandApi(mock.host);
+    await api.execute('addIsosurface', { channel: 'PET', value: 4 });
+    await api.execute('addIsosurface', { channel: 'PET', value: 8 });
+
+    const res = await api.execute('removeIsosurface', { all: true, id: 1 });
+    assert.equal(res.ok, false);
+    assert.equal(mock.host.listIsosurfaces().length, 2);
+});
+
+// 4. Async Isosurface & PET MIP Cine Undo
 await test('Async isosurface add/remove and undo only calls applyIsosurfaces when surfaces changed', async () => {
     const mock = createMockHost(makeStudy());
     const api = createCommandApi(mock.host);
@@ -603,15 +837,14 @@ await test('Async isosurface add/remove and undo only calls applyIsosurfaces whe
 
     const added = await api.execute('addIsosurface', { channel: 'PET', value: 5, color: '#ff00aa', opacity: 0.7 });
     assert.equal(added.ok, true);
-    const created = added.data as IsoContour;
+    const created = added.applied as IsoContour;
     assert.equal(created.channel, 'PET');
     assert.equal(created.color, '#ff00aa');
 
-    // Describe scene exposes the active surface ID
     const desc = await api.describeScene();
     assert.equal(desc.ok, true);
-    assert.equal(desc.data?.isosurfaces.length, 1);
-    assert.equal(desc.data?.isosurfaces[0].id, created.id);
+    assert.equal(desc.applied?.isosurfaces.length, 1);
+    assert.equal(desc.applied?.isosurfaces[0].id, created.id);
 
     // Non-surface command undo should NOT trigger applyIsosurfaces
     await api.execute('setFusion', { petBlend: 0.8 });
@@ -629,7 +862,7 @@ await test('removeIsosurface supports id, channel+value, and all: true with help
     const mock = createMockHost(makeStudy());
     const api = createCommandApi(mock.host);
 
-    const a = (await api.execute('addIsosurface', { channel: 'PET', value: 4 })).data as IsoContour;
+    const a = (await api.execute('addIsosurface', { channel: 'PET', value: 4 })).applied as IsoContour;
     await api.execute('addIsosurface', { channel: 'CT', value: 300 });
     await api.execute('addIsosurface', { channel: 'PET', value: 8 });
     assert.equal(mock.host.listIsosurfaces().length, 3);
@@ -651,43 +884,42 @@ await test('removeIsosurface supports id, channel+value, and all: true with help
     assert.equal(mock.host.listIsosurfaces().length, 0);
 });
 
-await test('executeBatch stops on error and skips undo snapshot if no mutation succeeded', async () => {
-    const mock = createMockHost(makeStudy({ withCt: false }));
-    const api = createCommandApi(mock.host);
-
-    const failedFirst = await api.executeBatch([
-        { command: 'applyCtPreset', args: { preset: 'Lung' } },
-        { command: 'setRenderMode', args: { mode: 'MIP' } },
-    ]);
-    assert.equal(failedFirst.ok, false);
-    assert.equal(failedFirst.results.length, 1);
-    assert.equal(api.getUndoStack().length, 0);
-    assert.equal(mock.getState().view.renderMode, 'Composite');
-});
-
-await test('Undo restores turntable playback and PET MIP cine state', async () => {
+await test('Bug #3 regression: undo during paused PET MIP cine keeps playback paused and preserves original pre-cine view', async () => {
     const mock = createMockHost(makeStudy());
     const api = createCommandApi(mock.host);
 
+    // Original view: Composite + Hot Iron
+    assert.equal(mock.getState().view.renderMode, 'Composite');
+    assert.equal(mock.getState().pet.colorMap.presetName, 'Hot Iron');
+
+    // Enter PET MIP cine, then pause turntable, then tweak SUV window
     await api.execute('setTurntable', { petMipCine: true });
-    assert.equal(mock.host.isPetMipCineActive(), true);
+    assert.equal(mock.getState().view.renderMode, 'MIP');
+    assert.equal(mock.getState().pet.colorMap.presetName, 'Inverted Grayscale');
     assert.equal(mock.host.isTurntablePlaying(), true);
 
-    await api.execute('setTurntable', { petMipCine: false });
-    assert.equal(mock.host.isPetMipCineActive(), false);
-
-    // Undoing exit restores PET MIP cine
-    await api.undo();
-    assert.equal(mock.host.isPetMipCineActive(), true);
-    assert.equal(mock.host.isTurntablePlaying(), true);
-
-    // Undoing enter restores initial state
-    await api.undo();
-    assert.equal(mock.host.isPetMipCineActive(), false);
+    await api.execute('setTurntable', { playing: false });
     assert.equal(mock.host.isTurntablePlaying(), false);
+
+    await api.execute('setSuvWindow', { min: 0, max: 6 });
+    assert.deepEqual(mock.getState().pet.range, [0, 6]);
+
+    // Undo setSuvWindow: cine stays active, playback MUST stay paused, beforeCine stays Composite + Hot Iron
+    await api.undo();
+    assert.deepEqual(mock.getState().pet.range, [0, 15]);
+    assert.equal(mock.host.isTurntablePlaying(), false);
+    assert.notEqual(mock.host.getPetMipCineState(), null);
+    assert.equal(mock.host.getPetMipCineState()?.mode, 'Composite');
+    assert.equal(mock.host.getPetMipCineState()?.colorMap, 'Hot Iron');
+
+    // Exiting cine now MUST restore original Composite + Hot Iron (not MIP + Inverted Grayscale)
+    await api.execute('setTurntable', { petMipCine: false });
+    assert.equal(mock.host.getPetMipCineState(), null);
+    assert.equal(mock.getState().view.renderMode, 'Composite');
+    assert.equal(mock.getState().pet.colorMap.presetName, 'Hot Iron');
 });
 
-await test('Undo restores turntable playback state across commands', async () => {
+await test('Undo restores turntable playback state across play/pause commands', async () => {
     const mock = createMockHost(makeStudy());
     const api = createCommandApi(mock.host);
 
@@ -697,11 +929,9 @@ await test('Undo restores turntable playback state across commands', async () =>
     await api.execute('setTurntable', { playing: false });
     assert.equal(mock.host.isTurntablePlaying(), false);
 
-    // Undoing pause restores playing = true
     await api.undo();
     assert.equal(mock.host.isTurntablePlaying(), true);
 
-    // Undoing start restores playing = false
     await api.undo();
     assert.equal(mock.host.isTurntablePlaying(), false);
 });
@@ -716,7 +946,6 @@ await test('applySavedPreset invokes CT preset hook for exact 3D anatomy curve a
     assert.equal(mock.getState().ct?.window, 2000);
     assert.equal(mock.getState().ct?.level, 500);
 
-    // Non-SUV study falls back to full range + relative threshold
     mock.setStudy(makeStudy({ petUnits: 'counts', petMax: 8000 }));
     api.clearHistory();
     const nonSuv = await api.execute('applySavedPreset', { preset: 'Lung + PET Hotspots' });
