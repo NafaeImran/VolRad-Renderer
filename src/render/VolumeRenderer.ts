@@ -433,6 +433,9 @@ export class VolumeRenderer {
         const b = this.imageData?.getBounds();
         const diagonal = b ? Math.hypot(b[1] - b[0], b[3] - b[2], b[5] - b[4]) : 0;
         this.mapper.setMaximumSamplesPerRay(Math.max(1000, Math.ceil((diagonal / distance) * 1.1)));
+        // vtk.js bakes the ray step into its opacity textures but only rebuilds them when a curve changes.
+        this.opacityTransferFunction.modified();
+        this.ctOpacityTransferFunction.modified();
     }
 
     /**

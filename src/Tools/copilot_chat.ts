@@ -1,7 +1,7 @@
-// Phase 2 · M2: Copilot Chat Panel + Persistent Active-Filter Transparency Banner
+// Phase 2 · M2: Copilot Chat Panel + Persistent Active-Filter Transparency Banner (wired to M1 CommandApi)
 
 import { buildCopilotContext, type ContextSources } from '../copilot/contextBuilder';
-import type { BatchResult, ChatTurn, CommandLayer, LlmProvider } from '../copilot/types';
+import type { BatchResult, ChatTurn, CommandApi, LlmProvider } from '../copilot/types';
 
 export interface FilterBanner {
     update(filters: string[]): void;
@@ -49,7 +49,6 @@ export interface CopilotChatElements {
 }
 
 export interface CopilotChat {
-    setCommandLayer(next: CommandLayer): void;
     setProvider(next: LlmProvider): void;
     refreshContextPreview(): void;
     clear(): void;
@@ -57,7 +56,7 @@ export interface CopilotChat {
 
 const QUICK_PROMPTS = [
     'Show the lungs with threshold 2.5',
-    'MIP from the front',
+    'PET MIP cine',
     'CT ko bone window pe karo',
     '2x2 slices dikhao',
 ];
@@ -65,14 +64,23 @@ const QUICK_PROMPTS = [
 export function createCopilotChat(
     els: CopilotChatElements,
     sources: ContextSources,
-    initialCommandLayer: CommandLayer,
+    commandApi: CommandApi,
     initialProvider: LlmProvider,
     onAfterCommand?: () => void
 ): CopilotChat {
-    let commandLayer = initialCommandLayer;
     let provider = initialProvider;
     const turns: ChatTurn[] = [];
     let busy = false;
+    // Track undo buttons in LIFO order so only the latest un-undone batch offers Undo
+    const undoButtons: HTMLButtonElement[] = [];
+
+    const syncUndoButtons = () => {
+        const canUndo = commandApi.getUndoDepth() > 0;
+        for (let i = 0; i < undoButtons.length; i++) {
+            const isTop = i === undoButtons.length - 1;
+            undoButtons[i].disabled = !(isTop && canUndo);
+        }
+    };
 
     const syncHeader = () => {
         els.providerBadge.textContent = provider.name;
@@ -80,18 +88,17 @@ export function createCopilotChat(
 
     const refreshContextPreview = () => {
         if (!els.contextDetails.open) return;
-        const ctx = buildCopilotContext(sources, commandLayer);
+        const ctx = buildCopilotContext(sources, commandApi);
         if (!ctx) {
             els.contextPre.textContent = 'No study loaded.';
             return;
         }
-        // show study, scene, activeFilters, measurements, isosurfaces, presets (omit bulky schema list)
+        // show study, scene, activeFilters, measurements, presets (omit bulky schema list)
         const preview = {
             study: ctx.study,
             scene: ctx.scene,
             activeFilters: ctx.activeFilters,
             measurements: ctx.measurements,
-            isosurfaces: ctx.isosurfaces,
             presets: ctx.presets,
             commandCount: ctx.commands.length,
         };
@@ -102,6 +109,7 @@ export function createCopilotChat(
 
     const renderEmpty = () => {
         els.log.replaceChildren();
+        undoButtons.length = 0;
         const intro = document.createElement('p');
         intro.className = 'note copilot-empty';
         intro.textContent =
@@ -118,13 +126,13 @@ export function createCopilotChat(
         els.log.scrollTop = els.log.scrollHeight;
     };
 
-    const appendAssistantEntry = (reply: string, batch?: BatchResult, errorText?: string) => {
+    const appendAssistantEntry = (reply: string, batch?: BatchResult, errorText?: string, addedUndo = false) => {
         const msg = document.createElement('div');
-        msg.className = `copilot-msg copilot-msg--assistant${errorText ? ' copilot-msg--error' : ''}`;
+        msg.className = `copilot-msg copilot-msg--assistant${errorText || (batch && !batch.ok) ? ' copilot-msg--error' : ''}`;
 
         const textEl = document.createElement('p');
         textEl.className = 'copilot-msg__text';
-        textEl.textContent = errorText ?? reply;
+        textEl.textContent = errorText ?? (batch && !batch.ok ? (batch.error ?? 'Command failed.') : reply);
         msg.append(textEl);
 
         if (batch && batch.results.length > 0) {
@@ -133,13 +141,13 @@ export function createCopilotChat(
             for (const r of batch.results) {
                 const chip = document.createElement('span');
                 chip.className = `copilot-chip${r.ok ? '' : ' copilot-chip--err'}`;
-                chip.textContent = `${r.ok ? '✓' : '✕'} ${r.summary}`;
+                chip.textContent = `${r.ok ? '✓' : '✕'} ${r.ok ? r.summary : (r.error ?? r.summary)}`;
                 actions.append(chip);
             }
             msg.append(actions);
 
-            // deduplicated warnings (e.g. clamping notices or mock mode note)
-            const warnings = Array.from(new Set(batch.results.flatMap((r) => r.warnings)));
+            const warnings = Array.from(new Set(batch.warnings));
+            if (batch.rolledBack) warnings.push('Earlier changes in this batch were rolled back.');
             if (warnings.length > 0) {
                 const warnEl = document.createElement('p');
                 warnEl.className = 'copilot-warn';
@@ -147,7 +155,7 @@ export function createCopilotChat(
                 msg.append(warnEl);
             }
 
-            if (batch.undoId !== null) {
+            if (batch.ok && addedUndo) {
                 const foot = document.createElement('div');
                 foot.className = 'copilot-msg__foot';
                 const undoBtn = document.createElement('button');
@@ -156,11 +164,16 @@ export function createCopilotChat(
                 undoBtn.textContent = 'Undo';
                 undoBtn.addEventListener('click', async () => {
                     undoBtn.disabled = true;
-                    const undone = await commandLayer.undo(batch.undoId!);
+                    const undone = await commandApi.undo();
                     undoBtn.textContent = undone.ok ? 'Undone' : 'Undo failed';
+                    const idx = undoButtons.indexOf(undoBtn);
+                    if (idx >= 0) undoButtons.splice(idx, 1);
+                    syncUndoButtons();
                     onAfterCommand?.();
                     refreshContextPreview();
                 });
+                undoButtons.push(undoBtn);
+                syncUndoButtons();
                 foot.append(undoBtn);
                 msg.append(foot);
             }
@@ -181,7 +194,7 @@ export function createCopilotChat(
         const prompt = raw.trim();
         if (!prompt || busy) return;
 
-        const context = buildCopilotContext(sources, commandLayer);
+        const context = buildCopilotContext(sources, commandApi);
         if (!context) {
             appendAssistantEntry('', undefined, 'Load a study first before running copilot commands.');
             return;
@@ -195,12 +208,14 @@ export function createCopilotChat(
         try {
             const response = await provider.send(prompt, context, turns);
             let batch: BatchResult | undefined;
+            const depthBefore = commandApi.getUndoDepth();
             if (response.calls.length > 0) {
-                batch = await commandLayer.runBatch(response.calls);
+                batch = await commandApi.executeBatch(response.calls, { label: prompt });
                 onAfterCommand?.();
             }
+            const addedUndo = commandApi.getUndoDepth() > depthBefore;
             turns.push({ role: 'assistant', text: response.reply });
-            appendAssistantEntry(response.reply, batch);
+            appendAssistantEntry(response.reply, batch, undefined, addedUndo);
             refreshContextPreview();
         } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
@@ -236,10 +251,6 @@ export function createCopilotChat(
     renderEmpty();
 
     return {
-        setCommandLayer(next) {
-            commandLayer = next;
-            refreshContextPreview();
-        },
         setProvider(next) {
             provider = next;
             syncHeader();
