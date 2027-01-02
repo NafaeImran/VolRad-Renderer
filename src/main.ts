@@ -49,6 +49,16 @@ import {
 import { attachPopover, isPopoverOpen } from './ui/popover';
 import { createCrosshair3d } from './Tools/crosshair_3d';
 import { hasMeasurements, shownViews, snapshotName, snapshotSize, takeSnapshot, type SnapshotView } from './Tools/snapshot';
+import {
+    CLINICAL_PRESETS,
+    COMMAND_SCHEMAS,
+    createCommandApi,
+    type BatchOptions,
+    type CommandApi,
+    type CommandCall,
+    type CommandName,
+} from './copilot/commandApi';
+import type { CommandHost, PetMipCineSavedState } from './copilot/commandHost';
 
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1094,6 +1104,7 @@ function showStudy(study: VolumeStudy): void {
     voiTool.setStudy(study);
     updateScalarBar();
     updateSummaries();
+    commandApi?.clearHistory();
     // The alignment warning must be seen.
     if (seriesPicker.hasFrameMismatch()) leftPanel.setOpen('study', true);
     renderer.render();
@@ -1510,6 +1521,226 @@ dicomInput.onchange = async () => {
         loadDicomButton.disabled = false;
         loadTestButton.disabled = false;
     }
+};
+
+
+// Phase 2 · M1: Validated Clinical Command API & dev console harness (window.volrad)
+const commandHost: CommandHost = {
+    getStudy: () => renderer.getStudy(),
+    captureSceneState,
+    applySceneState,
+    applyIsosurfaces,
+    isTurntablePlaying: () => renderer.getTurntable().playing,
+    setTurntable(state) {
+        if (state.speed !== undefined) sliderFields.get('cine-speed')!.change(state.speed);
+        if (state.direction !== undefined) setAndNotify(byId<HTMLSelectElement>('cine-direction'), String(state.direction));
+        if (state.playing !== undefined) renderer.setTurntable({ playing: state.playing });
+    },
+    getPetMipCineState(): PetMipCineSavedState | null {
+        if (!beforeCine) return null;
+        return {
+            ...beforeCine,
+            colorEditor: {
+                ...beforeCine.colorEditor,
+                stops: beforeCine.colorEditor.stops.map((s) => ({ ...s })),
+            },
+        };
+    },
+    setPetMipCine(active) {
+        if (active && !beforeCine) enterPetMipCine();
+        else if (!active && beforeCine) exitPetMipCine();
+    },
+    restorePetMipCineState(saved) {
+        beforeCine = saved
+            ? {
+                  ...saved,
+                  colorEditor: {
+                      ...saved.colorEditor,
+                      stops: saved.colorEditor.stops.map((s) => ({ ...s })),
+                  },
+              }
+            : undefined;
+        syncCinePresetButton();
+    },
+    setRenderMode(mode, opts) {
+        setAndNotify(renderModeSelect, mode);
+        if (opts?.shading !== undefined) setAndNotify(shadingCheckbox, opts.shading);
+        if (opts?.airThreshold !== undefined) {
+            renderer.setAirThreshold(opts.airThreshold);
+            syncAirThresholdInput();
+        }
+    },
+    setSuvWindow(opts) {
+        if (opts.fullRange) {
+            suvPresetChips.choose(SUV_RANGE_PRESETS[0].name);
+        } else if (opts.range) {
+            [suvMinInput.value, suvMaxInput.value] = opts.range.map(String);
+            suvMaxInput.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+    },
+    setSuvThreshold(opts) {
+        if (opts.mode) thresholdModeChoice.choose(opts.mode);
+        if (opts.value !== undefined) sliderFields.get('threshold-value')!.change(opts.value);
+        setAndNotify(thresholdEnabledCheckbox, opts.enabled);
+    },
+    applyCtPreset(presetName) {
+        ctWindowLevel.applyPreset(presetName);
+    },
+    setCtWindow(window, level) {
+        ctWindowLevel.setWindowLevel(window, level);
+    },
+    setFusion(petBlend) {
+        fusionBlend.setAlpha(petBlend);
+    },
+    showModality(opts) {
+        if (opts.pet !== undefined) setAndNotify(showPetCheckbox, opts.pet);
+        if (opts.ct !== undefined && !showCtCheckbox.disabled) setAndNotify(showCtCheckbox, opts.ct);
+    },
+    setPetColormap(name, opts) {
+        const preset = COLOR_MAPS.find((c) => c.name === name);
+        if (!preset) return;
+        const prev = colorMapEditor.getState();
+        colorMapSelect.value = name;
+        colorMapEditor.setState({
+            presetName: name,
+            stops: preset.stops.map((s) => ({ ...s })),
+            invert: opts?.invert ?? prev.invert,
+            logScale: opts?.logScale ?? prev.logScale,
+        });
+    },
+    setCameraView(opts) {
+        if (opts.view === 'reset') {
+            renderer.resetCamera();
+            renderer.render();
+        } else if (opts.view) {
+            renderer.setCameraView(opts.view);
+        }
+        if (opts.rollDeg !== undefined) renderer.rollCamera(opts.rollDeg);
+        if (opts.parallelProjection !== undefined) setAndNotify(orthoCheckbox, opts.parallelProjection);
+    },
+    setLayout(layout, crosshairs) {
+        stageLayout.setLayout(layout);
+        if (crosshairs !== undefined) setAndNotify(showCrosshairsCheckbox, crosshairs);
+    },
+    getSlicePoint: () => mpr.getSlicePoint(),
+    goToSlicePoint(point) {
+        mpr.goTo(point);
+    },
+    setQuality(opts) {
+        if (opts.sampleDistanceFactor !== undefined) sliderFields.get('sample-distance')!.change(opts.sampleDistanceFactor);
+        if (opts.jittering !== undefined) setAndNotify(byId<HTMLInputElement>('ray-jitter'), opts.jittering);
+        if (opts.autoAdjust !== undefined) setAndNotify(byId<HTMLInputElement>('auto-adjust'), opts.autoAdjust);
+        if (opts.shading !== undefined) setAndNotify(shadingCheckbox, opts.shading);
+        if (opts.lighting) {
+            if (opts.lighting.ambient !== undefined) sliderFields.get('light-ambient')!.change(opts.lighting.ambient);
+            if (opts.lighting.diffuse !== undefined) sliderFields.get('light-diffuse')!.change(opts.lighting.diffuse);
+            if (opts.lighting.specular !== undefined) sliderFields.get('light-specular')!.change(opts.lighting.specular);
+            if (opts.lighting.specularPower !== undefined) sliderFields.get('light-specular-power')!.change(opts.lighting.specularPower);
+        }
+    },
+    setCropBox(opts) {
+        // A box that doesn't fit must leave everything as it was.
+        if (opts.corners) {
+            if (!renderer.setCropCorners(opts.corners)) return false;
+        } else if (opts.reset) {
+            renderer.resetCrop();
+        }
+        if (opts.showHandles !== undefined) setAndNotify(cropHandlesCheckbox, opts.showHandles);
+        if (opts.enabled !== undefined) setPaneTool('crop', opts.enabled);
+        return true;
+    },
+    setClipPlane(opts) {
+        if (opts.reset) {
+            clipFlipCheckbox.checked = false;
+            renderer.resetClipPlane();
+        }
+        if (opts.origin || opts.normal) {
+            renderer.setClipPlane({ origin: opts.origin, normal: opts.normal });
+        }
+        if (opts.flipped !== undefined) setAndNotify(clipFlipCheckbox, opts.flipped);
+        if (opts.showHandle !== undefined) setAndNotify(clipHandlesCheckbox, opts.showHandle);
+        if (opts.enabled !== undefined) setPaneTool('clip', opts.enabled);
+    },
+    listIsosurfaces: () => renderer.getIsosurfaces().list(),
+    async addIsosurface(channel, value, style) {
+        const tool = renderer.getIsosurfaces();
+        const created = await tool.add(channel, value);
+        if (created && style) tool.update(created.id, style);
+        isosurfacePanel.refresh();
+        if (tool.list().length > 0) setPaneTool('isosurface', true);
+        return created ? tool.list().find((s) => s.id === created.id) ?? created : null;
+    },
+    removeIsosurface(id) {
+        const tool = renderer.getIsosurfaces();
+        tool.remove(id);
+        isosurfacePanel.refresh();
+        if (tool.list().length === 0) setPaneTool('isosurface', false);
+    },
+    clearIsosurfaces() {
+        const tool = renderer.getIsosurfaces();
+        tool.clear();
+        isosurfacePanel.refresh();
+        setPaneTool('isosurface', false);
+    },
+    setGradientOpacity(opts) {
+        // Max first so min/max sliders don't push each other across bounds.
+        if (opts.maxGradPct !== undefined) sliderFields.get('grad-op-max')!.change(opts.maxGradPct);
+        if (opts.minGradPct !== undefined) sliderFields.get('grad-op-min')!.change(opts.minGradPct);
+        if (opts.minOpacity !== undefined) sliderFields.get('grad-op-min-alpha')!.change(opts.minOpacity * 100);
+        if (opts.target !== undefined) setAndNotify(gradOpTarget, opts.target);
+        if (opts.enabled !== undefined) setAndNotify(gradOpEnabled, opts.enabled);
+    },
+    setThickSlab(opts) {
+        sliderFields.get('slab-thickness')!.change(opts.thickness);
+        if (opts.mode !== undefined) slabModeChoice.choose(opts.mode);
+    },
+    syncUI() {
+        updateSummaries();
+        updateScalarBar();
+    },
+    batchRender(fn) {
+        renderer.batch(fn);
+    },
+};
+
+const commandApi: CommandApi = createCommandApi(commandHost);
+
+declare global {
+    interface Window {
+        volrad?: {
+            run: (command: CommandName | 'startTurntable', args?: Record<string, unknown>) => ReturnType<CommandApi['execute']>;
+            batch: (calls: CommandCall[], options?: BatchOptions) => ReturnType<CommandApi['executeBatch']>;
+            undo: () => ReturnType<CommandApi['undo']>;
+            describeStudy: () => ReturnType<CommandApi['describeStudy']>;
+            describe: () => ReturnType<CommandApi['describeScene']>;
+            presets: () => Array<{ id: string; name: string; description: string; requiresCt: boolean }>;
+            history: () => ReturnType<CommandApi['getUndoStack']>;
+            undoDepth: () => number;
+            clearHistory: () => void;
+            commands: CommandName[];
+            schemas: typeof COMMAND_SCHEMAS;
+        };
+    }
+}
+
+window.volrad = {
+    run: (command, args) => commandApi.execute(command, args),
+    batch: (calls, options) => commandApi.executeBatch(calls, options),
+    undo: () => commandApi.undo(),
+    describeStudy: () => commandApi.describeStudy(),
+    describe: () => commandApi.describeScene(),
+    presets: () =>
+        CLINICAL_PRESETS.map(({ id, name, description, requiresCt }) => ({
+            id,
+            name,
+            description,
+            requiresCt,
+        })),
+    history: () => commandApi.getUndoStack(),
+    undoDepth: () => commandApi.getUndoDepth(),
+    clearHistory: () => commandApi.clearHistory(),
+    commands: COMMAND_SCHEMAS.map((s) => s.name),
+    schemas: COMMAND_SCHEMAS,
 };
 
 
