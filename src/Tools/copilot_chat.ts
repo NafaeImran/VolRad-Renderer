@@ -86,9 +86,9 @@ export function createCopilotChat(
         els.providerBadge.textContent = provider.name;
     };
 
-    const refreshContextPreview = () => {
+    const refreshContextPreview = async () => {
         if (!els.contextDetails.open) return;
-        const ctx = buildCopilotContext(sources, commandApi);
+        const ctx = await buildCopilotContext(sources, commandApi);
         if (!ctx) {
             els.contextPre.textContent = 'No study loaded.';
             return;
@@ -105,7 +105,7 @@ export function createCopilotChat(
         els.contextPre.textContent = JSON.stringify(preview, null, 2);
     };
 
-    els.contextDetails.addEventListener('toggle', refreshContextPreview);
+    els.contextDetails.addEventListener('toggle', () => void refreshContextPreview());
 
     const renderEmpty = () => {
         els.log.replaceChildren();
@@ -194,7 +194,7 @@ export function createCopilotChat(
         const prompt = raw.trim();
         if (!prompt || busy) return;
 
-        const context = buildCopilotContext(sources, commandApi);
+        const context = await buildCopilotContext(sources, commandApi);
         if (!context) {
             appendAssistantEntry('', undefined, 'Load a study first before running copilot commands.');
             return;
@@ -255,7 +255,9 @@ export function createCopilotChat(
             provider = next;
             syncHeader();
         },
-        refreshContextPreview,
+        refreshContextPreview() {
+            void refreshContextPreview();
+        },
         clear() {
             turns.length = 0;
             renderEmpty();

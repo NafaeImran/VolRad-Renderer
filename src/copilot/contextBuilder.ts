@@ -46,12 +46,14 @@ export interface ContextSources {
 }
 
 // Assemble the strictly anonymized JSON payload sent to the LLM using M1's describeStudy & describeScene
-export function buildCopilotContext(
+export async function buildCopilotContext(
     sources: ContextSources,
     commandApi: CommandApi
-): CopilotContext | null {
-    const studyRes = commandApi.describeStudy();
-    const sceneRes = commandApi.describeScene();
+): Promise<CopilotContext | null> {
+    const [studyRes, sceneRes] = await Promise.all([
+        commandApi.describeStudy(),
+        commandApi.describeScene(),
+    ]);
     if (!studyRes.ok || !studyRes.applied || !sceneRes.ok || !sceneRes.applied) {
         return null;
     }
