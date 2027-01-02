@@ -28,6 +28,9 @@ import { createLightingQualityControl } from './Tools/lighting_quality';
 import { createThickSlabControl, SLAB_MODES, slabLabel, type SlabMode, type SlabSettings, DEFAULT_SLAB } from './Tools/thick_slab';
 import { createTurntableControl } from './Tools/cine_turntable';
 import { createMetadataInspector } from './Tools/metadata_inspector';
+import { createCopilotChat, createFilterBanner } from './Tools/copilot_chat';
+import { getActiveFilters } from './copilot/contextBuilder';
+import { createMockLlm, createStubCommandLayer } from './copilot/mockLlm';
 import type { CameraView } from './Tools/orientation_cube';
 import { hasCT, type VolumeStudy } from './volume/VolumeStudy';
 import { createCardPanel } from './ui/cardPanel';
@@ -600,6 +603,7 @@ const paneTools: Record<string, { button: HTMLButtonElement; setOn: (on: boolean
     crop: { button: byId('tool-crop'), setOn: (on) => renderer.setCropEnabled(on) },
     // Closing the card keeps the surfaces; Clear all removes them.
     isosurface: { button: byId('tool-isosurface'), setOn: () => {} },
+    copilot: { button: byId('tool-copilot'), setOn: () => {} },
 };
 function setPaneTool(id: string, on: boolean): void {
     const { button, setOn } = paneTools[id];
@@ -812,6 +816,8 @@ function updateSummaries(): void {
 
     syncScenePipeline(study);
     leftPanel.setValue('pipeline', sceneStore.describe());
+    filterBanner.update(getCurrentActiveFilters());
+    copilotChat.refreshContextPreview();
 
     const shown = [showPet && 'PET', showCt && 'CT'].filter(Boolean).join('/') || 'hidden';
     byId('label-3d').textContent = ['3D', shown, mode, showPet ? petRange : showCt ? ctWindow : ''].filter(Boolean).join(' · ');
@@ -1512,6 +1518,53 @@ dicomInput.onchange = async () => {
     }
 };
 
+
+// Phase 2 · M2: Persistent active-filter banner + Copilot chat panel (wired to stub CommandLayer & mock LLM until M1/M3 merge)
+const filterBanner = createFilterBanner(byId('filter-banner'));
+function getCurrentActiveFilters(): string[] {
+    const study = renderer.getStudy();
+    if (!study) return [];
+    return getActiveFilters({
+        petUnits: study.pet.units,
+        thresholdEnabled: thresholdEnabledCheckbox.checked || suvThreshold.isEnabled(),
+        thresholdLabel: suvThreshold.describe(),
+        cropEnabled: byId('tool-crop').getAttribute('aria-pressed') === 'true',
+        clipEnabled: byId('tool-clip').getAttribute('aria-pressed') === 'true',
+        clipAxis: renderer.getClipAxis() ?? 'Tilted',
+        gradientEnabled: gradientOpacity.getState().enabled,
+        gradientLabel: gradientOpacity.describe(),
+        slabThicknessMm: slabSettings.thickness,
+        slabMode: slabSettings.mode,
+    });
+}
+
+// Swap createStubCommandLayer() -> Hamza's M1 CommandLayer, and createMockLlm() -> M3 GeminiClient
+const copilotChat = createCopilotChat(
+    {
+        providerBadge: byId('copilot-provider'),
+        log: byId('copilot-log'),
+        chips: byId('copilot-chips'),
+        form: byId<HTMLFormElement>('copilot-form'),
+        input: byId<HTMLInputElement>('copilot-input'),
+        sendButton: byId<HTMLButtonElement>('copilot-send'),
+        clearButton: byId<HTMLButtonElement>('copilot-clear'),
+        contextDetails: byId<HTMLDetailsElement>('copilot-context-details'),
+        contextPre: byId('copilot-context-pre'),
+    },
+    {
+        getStudy: () => renderer.getStudy(),
+        captureScene: () => captureSceneState(renderer.getStudy()!),
+        getActiveFilters: getCurrentActiveFilters,
+        getVoiSummaries: () => voiTool.getItems().map((v) => ({ name: v.name, summary: v.value })),
+        getIsosurfaces: () =>
+            renderer.getIsosurfaces().list().map(({ id, channel, value, units, visible }) => ({
+                id, channel, value, units, visible,
+            })),
+    },
+    createStubCommandLayer(),
+    createMockLlm(),
+    () => scheduleSummaries()
+);
 
 // Start with the synthetic volume so the view isn't empty
 showStudy(makeTestPET());

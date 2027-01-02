@@ -28,6 +28,7 @@
       <symbol id="i-pause" viewBox="0 0 16 16"><path d="M4.5 3h2.5v10H4.5zM9 3h2.5v10H9z" class="icon__fill" /></symbol>
       <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z" /><circle cx="8" cy="8" r="1.8" /></symbol>
       <symbol id="i-eye-off" viewBox="0 0 16 16"><path d="M2 2l12 12M6.7 4.2A6.5 6.5 0 0 1 8 4c4.1 0 6.5 4 6.5 4a11 11 0 0 1-2.1 2.5M9.5 11.7A6.5 6.5 0 0 1 8 12c-4.1 0-6.5-4-6.5-4a11 11 0 0 1 2.4-2.7" /></symbol>
+      <symbol id="i-copilot" viewBox="0 0 16 16"><path d="M8 1.5l1.6 4.2L14 7.5l-4.4 1.8L8 13.5l-1.6-4.2L2 7.5l4.4-1.8z" /></symbol>
     </svg>
 
     <div class="app">
@@ -402,6 +403,7 @@
             <button type="button" id="tool-clip" class="tool-btn" aria-pressed="false" aria-label="Clip" title="Clip"><svg class="icon" aria-hidden="true"><use href="#i-clip" /></svg><span class="tool-label">Clip</span></button>
             <button type="button" id="tool-crop" class="tool-btn" aria-pressed="false" aria-label="Crop" title="Crop"><svg class="icon" aria-hidden="true"><use href="#i-crop" /></svg><span class="tool-label">Crop</span></button>
             <button type="button" id="tool-isosurface" class="tool-btn" aria-pressed="false" aria-label="Isosurface" title="Isosurface"><svg class="icon" aria-hidden="true"><use href="#i-isosurface" /></svg><span class="tool-label">Isosurface</span></button>
+            <button type="button" id="tool-copilot" class="tool-btn" aria-pressed="false" aria-label="Copilot" title="AI visualization copilot"><svg class="icon" aria-hidden="true"><use href="#i-copilot" /></svg><span class="tool-label">Copilot</span></button>
             <span class="toolbar__sep"></span>
             <button type="button" id="overlays-btn" class="tool-btn tool-btn--menu">Overlays<svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></button>
             <div id="overlays-menu" class="menu" role="group" aria-label="Show on views">
@@ -413,6 +415,8 @@
             </div>
             <span id="probe-readout" class="probe-readout"></span>
           </div>
+
+          <div id="filter-banner" class="filter-banner" role="status" aria-live="polite" hidden></div>
 
           <div class="stage__body">
             <div id="stage-grid" class="stage__grid" data-layout="single">
@@ -558,6 +562,25 @@
               <div id="iso-list" class="ruler-list"></div>
               <button id="iso-clear" class="btn btn--tonal btn--sm" type="button">Clear all</button>
             </div>
+            </div>
+          </section>
+
+          <section class="card" data-card="copilot" data-title="Copilot" data-closable hidden>
+            <div class="card__body copilot-card">
+              <div class="copilot-meta">
+                <span id="copilot-provider" class="copilot-badge"></span>
+                <button id="copilot-clear" class="btn btn--tonal btn--xs" type="button">Clear</button>
+              </div>
+              <div id="copilot-log" class="copilot-log" role="log" aria-live="polite"></div>
+              <div id="copilot-chips" class="copilot-chips" role="group" aria-label="Example prompts"></div>
+              <form id="copilot-form" class="copilot-form">
+                <input id="copilot-input" class="input copilot-input" type="text" placeholder="Ask in English or Roman Urdu…" autocomplete="off" />
+                <button id="copilot-send" class="btn btn--solid btn--sm" type="submit">Send</button>
+              </form>
+              <details id="copilot-context-details" class="copilot-context">
+                <summary>Anonymized LLM context (no PHI)</summary>
+                <pre id="copilot-context-pre" class="copilot-context__pre"></pre>
+              </details>
             </div>
           </section>
 
